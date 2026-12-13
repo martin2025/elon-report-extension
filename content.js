@@ -2,11 +2,27 @@
   if (window.__ERE_INITIALIZED__) return;
   window.__ERE_INITIALIZED__ = true;
 
-  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.11";
+  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.36";
   const HUD_LOADING_HTML = `<svg class="ere-hud-spinner" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" stroke="rgba(201, 162, 39, 0.25)" stroke-width="2.2" /><path d="M14 8a6 6 0 0 0-6-6" stroke="#c9a227" stroke-width="2.2" stroke-linecap="round" /></svg>`;
+
+  function isMajorOrMinorUpgrade(latestVer, currentVer) {
+    const p1 = (latestVer || "").replace(/^v/i, "").split(/[\.-]/).map(n => parseInt(n, 10) || 0);
+    const p2 = (currentVer || "").replace(/^v/i, "").split(/[\.-]/).map(n => parseInt(n, 10) || 0);
+    const major1 = p1[0] || 0;
+    const minor1 = p1[1] || 0;
+    const major2 = p2[0] || 0;
+    const minor2 = p2[1] || 0;
+
+    if (major1 > major2) return true;
+    if (major1 === major2 && minor1 > minor2) return true;
+    return false;
+  }
 
   let state = {
     uuid: "loading...",
+    statsId: "",
+    statsUrl: "",
+    registerUrl: "",
     isUuidSaved: false,
     isRestoringUuid: false,
     isPaused: false,
@@ -16,6 +32,10 @@
     hudPosition: { x: null, y: null },
     category: null,
     categoryId: null,
+    domainStatus: "not_tracked_yet",
+    isDoNotTrack: false,
+    isNotTrackedYet: true,
+    isFinal: false,
     ranking: { rank: null, unique_visitors_24h: 0, total_category_domains_24h: 0, total_category_urls_24h: 0 },
     trendRange: "28d",
     visitRange: "24h",
@@ -28,11 +48,37 @@
     totalDomains: 0,
     categories: {},
     isModalOpen: false,
+    isStripCollapsed: false,
+    isManualOpen: false,
+    currentVisitId: null,
+    dwellAccumMs: 0,
+    dwellVisibleSince: null,
+    stripToggleShortcut: "Alt+E",
+    isRecordingShortcut: false,
     isSubmittingDomain: false,
     hudDisplayMode: "total",
     totalTrackedVisitors: 0,
-    activeTab: 1
+    activeTab: 1,
+    isUpgradeAvailable: false,
+    latestVersion: null
   };
+
+  function getBaseDomain(hostname, pathname) {
+    const cleanHost = (hostname || "").toLowerCase().replace(/^www\./, "");
+    
+    // Exception: Reddit subreddits identify the community/pillar
+    if (cleanHost === "reddit.com" || cleanHost.endsWith(".reddit.com")) {
+      const p = pathname || "";
+      const match = p.match(/^\/r\/([a-zA-Z0-9_]+)/i);
+      if (match && match[1]) {
+        return `reddit.com/r/${match[1].toLowerCase()}`;
+      }
+      return "reddit.com";
+    }
+
+    // All other domains: strip down to root domain only
+    return cleanHost;
+  }
 
   function applyBitcointalkDarkTheme(enabled) {
     if (!window.location.hostname.includes("bitcointalk.org")) return;
@@ -249,14 +295,18 @@
     .ere-modal-window:not(.is-open) { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
     .ere-hud-pill {
       position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100vw !important;
+      max-width: none !important;
       z-index: 2147483647 !important;
-      display: flex !important;
-      align-items: stretch !important;
+      display: grid !important;
+      grid-template-columns: 1fr auto 1fr !important;
+      align-items: center !important;
       box-sizing: border-box !important;
-      min-width: 80px !important;
-      max-width: 140px !important;
       height: 28px !important;
-      padding: 0 !important;
+      padding: 0 14px !important;
     }
     .ere-hud-spinner {
       display: inline-block !important;
@@ -279,21 +329,49 @@
   styleLink.href = chrome.runtime.getURL("styles.css");
   shadow.appendChild(styleLink);
 
+  // Inject smooth 0.5s top-margin shift style so the 28px top strip slides page content cleanly
+  let stripOffsetStyle = document.getElementById("ere-top-strip-offset");
+  if (!stripOffsetStyle) {
+    stripOffsetStyle = document.createElement("style");
+    stripOffsetStyle.id = "ere-top-strip-offset";
+    stripOffsetStyle.textContent = `
+      html {
+        transition: margin-top 0.5s cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      html.ere-strip-active {
+        margin-top: 28px !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(stripOffsetStyle);
+  }
+
   const root = document.createElement("div");
   root.className = "ere-root";
   shadow.appendChild(root);
 
+  const logoUrl = chrome.runtime.getURL("icons/icon16.png");
   const hud = document.createElement("div");
-  hud.className = "ere-hud-pill";
+  hud.className = "ere-hud-pill is-untracked";
   hud.innerHTML = `
-    <div class="ere-hud-left" id="ere-hud-left">
-      <div class="ere-hud-indicator"></div>
-      <div class="ere-hud-tooltip ere-hud-tooltip-left"></div>
+    <div class="ere-strip-left">
+      <a href="https://elon.report/" target="_blank" rel="noopener noreferrer" class="ere-strip-logo-link" id="ere-strip-logo" title="The Elon Report">
+        <img src="${logoUrl}" alt="ER" class="ere-strip-logo-img" />
+      </a>
+      <span class="ere-strip-domain" id="ere-strip-domain"></span>
+      <span class="ere-strip-pillar" id="ere-strip-pillar"></span>
     </div>
-    <div class="ere-hud-divider"></div>
-    <div class="ere-hud-right" id="ere-hud-right">
-      <div class="ere-hud-value">${HUD_LOADING_HTML}</div>
-      <div class="ere-hud-tooltip ere-hud-tooltip-right">Connecting to telemetry...</div>
+    <div class="ere-strip-center" id="ere-strip-center" title="Click for full stats (Toggle bar: Alt+E)">
+      <div class="ere-strip-metrics" id="ere-strip-metrics">
+        <span class="ere-strip-metric" id="ere-strip-rank"></span>
+        <span class="ere-strip-metric" id="ere-strip-uv"></span>
+        <span class="ere-strip-metric" id="ere-strip-total">${HUD_LOADING_HTML}</span>
+      </div>
+    </div>
+    <div class="ere-strip-right">
+      <button type="button" class="ere-strip-settings-link" id="ere-strip-settings" title="ERE Settings & Shortcut">Settings</button>
+      <a href="https://elon.report/mars" target="_blank" rel="noopener noreferrer" class="ere-strip-game-status" id="ere-strip-game" title="SOL 42: Nominal (Green)">
+        <span class="ere-strip-game-dot"></span>
+      </a>
     </div>
   `;
   root.appendChild(hud);
@@ -306,6 +384,76 @@
   modal.className = "ere-modal-window";
   root.appendChild(modal);
 
+  modal.addEventListener("click", (e) => {
+    const submitBtn = e.target.closest(".ere-privacy-submit-btn");
+    if (submitBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const dom = submitBtn.getAttribute("data-domain");
+      state.activeTab = 1;
+      state.submittingDomain = dom;
+      state.submittingCurrentCatId = 7;
+      state.isSubmittingDomain = true;
+      state.isReportMode = false;
+      chrome.storage.local.set({ activeTab: 1 }).catch(() => {});
+      renderModal();
+      return;
+    }
+
+    const reportBtn = e.target.closest(".ere-privacy-report-btn");
+    if (reportBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const dom = reportBtn.getAttribute("data-domain");
+      const catId = parseInt(reportBtn.getAttribute("data-category-id") || "0", 10);
+      state.activeTab = 1;
+      state.submittingDomain = dom;
+      state.submittingCurrentCatId = catId;
+      state.isSubmittingDomain = true;
+      state.isReportMode = true;
+      chrome.storage.local.set({ activeTab: 1 }).catch(() => {});
+      renderModal();
+      return;
+    }
+
+    const startSubmitBtn = e.target.closest("#ere-btn-start-submit");
+    if (startSubmitBtn) {
+      if (state.isFinal) return;
+      e.preventDefault();
+      e.stopPropagation();
+      state.submittingDomain = window.location.hostname.replace(/^www\./, "");
+      state.submittingCurrentCatId = 7;
+      state.isSubmittingDomain = true;
+      state.isReportMode = false;
+      renderModal();
+      return;
+    }
+
+    const reportCurrentBtn = e.target.closest("#ere-btn-report-current-domain") || e.target.closest("#ere-btn-report-current-domain-link");
+    if (reportCurrentBtn) {
+      if (state.isFinal) return;
+      e.preventDefault();
+      e.stopPropagation();
+      state.submittingDomain = window.location.hostname.replace(/^www\./, "");
+      state.submittingCurrentCatId = state.category ? state.category.id : 7;
+      state.isSubmittingDomain = true;
+      state.isReportMode = true;
+      renderModal();
+      return;
+    }
+
+    const cancelSubmitBtn = e.target.closest("#ere-btn-cancel-submit");
+    if (cancelSubmitBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      state.isSubmittingDomain = false;
+      state.isReportMode = false;
+      state.submittingDomain = null;
+      renderModal();
+      return;
+    }
+  });
+
   try {
     const cachedPos = JSON.parse(localStorage.getItem("ere_hud_pos"));
     if (cachedPos && !isNaN(cachedPos.x) && !isNaN(cachedPos.y)) {
@@ -317,15 +465,34 @@
     }
   } catch (e) {}
   applyPosition(state.hudPosition);
+  chrome.storage.local.get(["totalTrackedVisitors", "isUpgradeAvailable", "latestVersion"], (cached) => {
+    if (cached) {
+      if (cached.totalTrackedVisitors) {
+        const val = parseInt(cached.totalTrackedVisitors, 10);
+        if (!isNaN(val) && val > 0) {
+          state.totalTrackedVisitors = Math.max(state.totalTrackedVisitors || 0, val);
+        }
+      }
+      if (cached.latestVersion) {
+        state.latestVersion = cached.latestVersion;
+        state.isUpgradeAvailable = isMajorOrMinorUpgrade(cached.latestVersion, ERE_VERSION);
+      } else {
+        state.isUpgradeAvailable = false;
+      }
+      updateHUD();
+    }
+  });
   updateHUD();
 
   function setGlobalVisits(newCount) {
     const n = parseInt(newCount, 10);
     if (!isNaN(n) && n > 0) {
-      const changed = (state.totalTrackedVisitors !== n);
-      state.totalTrackedVisitors = n;
-      if (changed && (state.hudDisplayMode || "total") === "total") {
-        updateHUD();
+      const current = parseInt(state.totalTrackedVisitors, 10) || 0;
+      if (n > current) {
+        state.totalTrackedVisitors = n;
+        if ((state.hudDisplayMode || "total") === "total") {
+          updateHUD();
+        }
       }
     }
   }
@@ -368,29 +535,8 @@
 
         if (state.categoryId) {
           fetchTrendData(state.trendRange || "28d");
-        } else {
-          chrome.runtime.sendMessage({
-            type: "LOG_UNTRACKED_DOMAIN",
-            hostname: window.location.hostname
-          });
         }
-
-        function getBaseDomain(hostname, pathname) {
-          const cleanHost = (hostname || "").toLowerCase().replace(/^www\./, "");
-          
-          // Exception: Reddit subreddits identify the community/pillar
-          if (cleanHost === "reddit.com" || cleanHost.endsWith(".reddit.com")) {
-            const p = pathname || "";
-            const match = p.match(/^\/r\/([a-zA-Z0-9_]+)/i);
-            if (match && match[1]) {
-              return `reddit.com/r/${match[1].toLowerCase()}`;
-            }
-            return "reddit.com";
-          }
-
-          // All other domains: strip down to root domain only
-          return cleanHost;
-        }
+        // Unrecognized domains remain 100% transparent with zero local or remote logging.
 
         if (state.categoryId && !state.isPaused) {
           const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
@@ -401,6 +547,7 @@
             domain: baseDomain
           }, (res) => {
             if (res && res.tracked) {
+              if (res.visitId) startDwellTimer(res.visitId);
               state.personalStats = res.stats;
               if (res.ranking) {
                 state.ranking = res.ranking;
@@ -448,11 +595,64 @@
   }
 
   let liveTickerInterval = null;
+  let lastHref = window.location.href;
+
+  function handleUrlChange() {
+    if (window.location.href === lastHref) return;
+    flushDwellTime();
+    lastHref = window.location.href;
+    if (state.isPaused) return;
+
+    chrome.runtime.sendMessage({
+      type: "GET_INITIAL_STATE",
+      hostname: window.location.hostname,
+      pathname: window.location.pathname
+    }, (response) => {
+      if (response) {
+        state.categoryId = response.categoryId;
+        state.category = response.category;
+        state.domainStatus = response.domainStatus || (response.categoryId ? "tracked" : "not_tracked_yet");
+        state.isDoNotTrack = !!response.isDoNotTrack;
+        state.isNotTrackedYet = !!response.isNotTrackedYet;
+        state.isFinal = !!response.isFinal;
+        if (response.statsId) state.statsId = response.statsId;
+        if (response.statsUrl) state.statsUrl = response.statsUrl;
+        if (response.registerUrl) state.registerUrl = response.registerUrl;
+        if (response.totalTrackedVisitors) {
+          setGlobalVisits(response.totalTrackedVisitors);
+        }
+        if (state.categoryId) {
+          const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
+          chrome.runtime.sendMessage({
+            type: "LOG_PAGE_TRACK",
+            categoryId: state.categoryId,
+            hostname: window.location.hostname,
+            domain: baseDomain
+          }, (res) => {
+            if (res && res.tracked) {
+              if (res.visitId) startDwellTimer(res.visitId);
+              state.personalStats = res.stats;
+              if (res.ranking) state.ranking = res.ranking;
+              if (res.globalTotalVisits !== undefined) {
+                setGlobalVisits(res.globalTotalVisits);
+              }
+              updateHUD();
+            }
+          });
+        }
+        updateHUD();
+      }
+    });
+  }
 
   function startLiveTicker() {
     if (liveTickerInterval) clearInterval(liveTickerInterval);
     const tick = () => {
-      if (state.isPaused || document.hidden) return;
+      if (state.isPaused) return;
+      if (window.location.href !== lastHref) {
+        handleUrlChange();
+      }
+      if (document.hidden || !state.categoryId) return;
       const currentMode = state.hudDisplayMode || "total";
       if (currentMode === "total") {
         chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
@@ -463,7 +663,7 @@
       }
     };
     tick();
-    liveTickerInterval = setInterval(tick, 2000);
+    liveTickerInterval = setInterval(tick, 3000);
   }
 
   async function fetchTrendData(range) {
@@ -500,217 +700,215 @@
     } catch (err) {}
   }
 
+  function toggleStripVisibility() {
+    if (state.categoryId) {
+      state.isStripCollapsed = !state.isStripCollapsed;
+      if (state.isStripCollapsed) toggleModal(false);
+    } else {
+      state.isManualOpen = !state.isManualOpen;
+      state.isStripCollapsed = false;
+      if (!state.isManualOpen) toggleModal(false);
+    }
+    updateHUD();
+  }
+
   function updateHUD() {
+    const isRecognized = !!state.categoryId;
+    const shouldShow = isRecognized ? !state.isStripCollapsed : !!state.isManualOpen;
+
     hud.classList.toggle("is-paused", !!state.isPaused);
-    hud.classList.toggle("is-untracked", !state.categoryId);
+    hud.classList.toggle("is-untracked", !isRecognized);
+    hud.classList.toggle("is-manual-open", !isRecognized && !!state.isManualOpen);
+    hud.classList.toggle("is-collapsed", isRecognized && !!state.isStripCollapsed);
     hud.classList.toggle("needs-save", !state.isUuidSaved);
+    hud.classList.toggle("has-upgrade", !!state.isUpgradeAvailable);
 
-    hud.removeAttribute("title");
-
-    const valEl = hud.querySelector(".ere-hud-value");
-    const leftTooltip = hud.querySelector(".ere-hud-tooltip-left");
-    const rightTooltip = hud.querySelector(".ere-hud-tooltip-right");
-    const domain = window.location.hostname.replace(/^www\./i, "");
-
-    const currentMode = state.hudDisplayMode || "total";
-    const isTotalMode = currentMode === "total";
-    const isUniqueMode = currentMode === "unique" || currentMode === "visits";
-    const isRankMode = currentMode === "rank";
-
-    const catName = state.category ? (state.category.short_name || state.category.name) : null;
-
-    if (leftTooltip) {
-      leftTooltip.textContent = state.isPaused
-        ? `Everything is ok v${ERE_VERSION} (Paused)`
-        : `Everything is ok v${ERE_VERSION}`;
+    // Animate 0.5s slide open / close on recognized or shortcut-summoned untracked domains
+    if (shouldShow) {
+      requestAnimationFrame(() => {
+        hud.classList.add("is-strip-open");
+        document.documentElement.classList.add("ere-strip-active");
+      });
+    } else {
+      hud.classList.remove("is-strip-open");
+      document.documentElement.classList.remove("ere-strip-active");
     }
 
-    if (state.isPaused) {
-      valEl.textContent = "⏸";
-      if (rightTooltip) rightTooltip.textContent = "Tracking paused";
-    } else if (isTotalMode) {
-      const totalVisitors = state.totalTrackedVisitors || 0;
-      if (totalVisitors > 0) {
-        valEl.textContent = totalVisitors.toLocaleString();
-        if (rightTooltip) {
-          rightTooltip.textContent = `Total Tracked Visits: ${totalVisitors.toLocaleString()}`;
-        }
-      } else {
-        valEl.innerHTML = HUD_LOADING_HTML;
-        if (rightTooltip) {
-          rightTooltip.textContent = "Connecting to telemetry...";
-        }
+    const domEl = hud.querySelector("#ere-strip-domain");
+    const pilEl = hud.querySelector("#ere-strip-pillar");
+    const rankEl = hud.querySelector("#ere-strip-rank");
+    const uvEl = hud.querySelector("#ere-strip-uv");
+    const totalEl = hud.querySelector("#ere-strip-total");
+    const centerEl = hud.querySelector("#ere-strip-center");
+
+    const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
+    const catName = state.category ? (state.category.short || state.category.short_name || state.category.name) : "";
+
+    if (domEl) domEl.textContent = baseDomain;
+    if (pilEl) pilEl.textContent = state.categoryId ? `P${state.categoryId} • ${catName}` : "Untracked";
+    if (centerEl) centerEl.title = `Click for Stats • Toggle banner: ${state.stripToggleShortcut || "Alt+E"}`;
+
+    if (!isRecognized) {
+      if (rankEl) {
+        rankEl.innerHTML = `<button type="button" class="ere-strip-settings-link" id="ere-strip-add-q" style="color:#facc15;text-decoration:underline;padding:2px 4px;">Suggest this site for tracking</button>`;
       }
-    } else if (isUniqueMode) {
-      if (state.category) {
-        const visitors = state.ranking && state.ranking.unique_visitors_24h ? state.ranking.unique_visitors_24h : 1;
-        valEl.textContent = `${visitors.toLocaleString()}`;
-        if (rightTooltip) {
-          rightTooltip.textContent = `24h Unique Visitors: ${visitors.toLocaleString()}`;
-        }
-      } else if (state.category === null && state.uuid === "loading...") {
-        valEl.innerHTML = HUD_LOADING_HTML;
-        if (rightTooltip) {
-          rightTooltip.textContent = "Classifying domain...";
-        }
-      } else {
-        valEl.textContent = "—";
-        if (rightTooltip) {
-          rightTooltip.textContent = `Unique Visitors: — (Untracked domain)`;
-        }
+      if (uvEl) uvEl.textContent = "";
+      if (totalEl) totalEl.textContent = "";
+    } else if (state.isPaused) {
+      if (rankEl) rankEl.innerHTML = "<strong>PAUSED</strong>";
+      if (uvEl) uvEl.textContent = "";
+      if (totalEl) totalEl.textContent = "";
+    } else {
+      const r = state.ranking || {};
+      const rankNum = r.rank || 1;
+      const totalInPillar = r.total_pillar_domains || r.total_category_domains_24h || 1;
+      const domTotal = r.domain_total_visits || r.unique_visitors_24h || 1;
+      const domUnique = r.domain_unique_visitors || r.unique_visitors_24h || 1;
+      const statsPageUrl = `https://elon.report/domain/${encodeURIComponent(baseDomain)}`;
+
+      if (rankEl) {
+        rankEl.innerHTML = `Pillar rank <strong>#${rankNum.toLocaleString()}</strong> of <strong>${totalInPillar.toLocaleString()}</strong>`;
       }
-    } else if (isRankMode) {
-      if (state.category) {
-        const rankNum = state.ranking && state.ranking.rank ? state.ranking.rank : 1;
-        valEl.textContent = `#${rankNum.toLocaleString()}`;
-        if (rightTooltip) {
-          rightTooltip.textContent = `Rank #${rankNum.toLocaleString()} in ${catName}`;
-        }
-      } else if (state.category === null && state.uuid === "loading...") {
-        valEl.innerHTML = HUD_LOADING_HTML;
-        if (rightTooltip) {
-          rightTooltip.textContent = "Calculating ranking...";
-        }
-      } else {
-        valEl.textContent = "—";
-        if (rightTooltip) {
-          rightTooltip.textContent = `Rank: — (Untracked domain)`;
-        }
+      if (uvEl) {
+        uvEl.innerHTML = `&bull;&nbsp;<strong>${domTotal.toLocaleString()}</strong> total visitors (<strong>${domUnique.toLocaleString()}</strong> unique)`;
+      }
+      if (totalEl) {
+        totalEl.innerHTML = `&bull;&nbsp;<a href="${statsPageUrl}" target="_blank" rel="noopener noreferrer" class="ere-strip-settings-link" id="ere-strip-full-stats" style="color:#facc15;text-decoration:underline;padding:2px 4px;">Full statistics</a>`;
       }
     }
+
+    positionModal();
   }
 
-  function applyPosition(pos) {
-    let measuredWidth = hud.offsetWidth;
-    if (!measuredWidth || measuredWidth < 80 || measuredWidth > 200) {
-      measuredWidth = 88;
-    }
-    const width = measuredWidth;
-    const height = 28;
-    const maxLeft = Math.max(10, window.innerWidth - width - 10);
-    const maxTop = Math.max(10, window.innerHeight - height - 10);
-
-    let left = pos && pos.x !== null && !isNaN(pos.x) ? pos.x : window.innerWidth - width - 24;
-    let top = pos && pos.y !== null && !isNaN(pos.y) ? pos.y : 24;
-
-    left = Math.min(Math.max(10, left), maxLeft);
-    top = Math.min(Math.max(10, top), maxTop);
-
-    hud.style.left = `${Math.round(left)}px`;
-    hud.style.top = `${Math.round(top)}px`;
-    hud.style.right = "auto";
-    hud.style.bottom = "auto";
-
-    hud.classList.toggle("flip-tooltip", top < 45);
-
-    positionModal(left, top);
+  function formatKeyCombo(e) {
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Meta");
+    const key = e.key || "";
+    if (["Control", "Alt", "Shift", "Meta"].includes(key)) return null;
+    const normKey = key.length === 1 ? key.toUpperCase() : key;
+    parts.push(normKey);
+    return parts.join("+");
   }
 
-  function positionModal(hudLeft, hudTop) {
+  function applyPosition() {
+    positionModal();
+  }
+
+  function positionModal() {
     if (typeof modal === "undefined" || !modal) return;
-    if (hudLeft === undefined || hudTop === undefined) {
-      const rect = hud.getBoundingClientRect();
-      hudLeft = rect.left;
-      hudTop = rect.top;
-    }
-
     const modalWidth = 440;
-    const modalHeight = modal.offsetHeight || 535;
-    let mLeft = hudLeft - modalWidth + 64;
-    
-    let mTop = hudTop - modalHeight - 12;
-
-    if (mTop < 16) {
-      mTop = hudTop + 44;
-    }
-
-    if (mTop + modalHeight > window.innerHeight - 16) {
-      mTop = Math.max(16, window.innerHeight - modalHeight - 16);
-    }
-
-    if (mTop < 16) {
-      mTop = 16;
-    }
-
-    if (mLeft < 16) mLeft = 16;
-    if (mLeft + modalWidth > window.innerWidth - 16) {
-      mLeft = Math.max(16, window.innerWidth - modalWidth - 16);
-    }
-
+    const mLeft = Math.max(16, window.innerWidth - modalWidth - 16);
+    const mTop = 38;
     modal.style.left = `${Math.round(mLeft)}px`;
     modal.style.top = `${Math.round(mTop)}px`;
   }
 
-  let isDragging = false;
-  let startX = 0;
-  let startY = 0;
-  let initialLeft = 0;
-  let initialTop = 0;
-  let hasMoved = false;
-
-  function onMouseDown(e) {
-    if (e.button !== 0) return;
-    isDragging = true;
-    hasMoved = false;
-    startX = e.clientX;
-    startY = e.clientY;
-
-    const rect = hud.getBoundingClientRect();
-    initialLeft = hud.style.left ? parseFloat(hud.style.left) : rect.left;
-    initialTop = hud.style.top ? parseFloat(hud.style.top) : rect.top;
-
-    hud.classList.add("is-dragging");
-    window.addEventListener("mousemove", onMouseMove, true);
-    window.addEventListener("mouseup", onMouseUp, true);
-    e.preventDefault();
+  // Active foreground dwell-time & bounce tracking (recognized domains ONLY)
+  function startDwellTimer(visitId) {
+    state.currentVisitId = visitId;
+    state.dwellAccumMs = 0;
+    state.dwellVisibleSince = document.visibilityState === "visible" ? Date.now() : null;
   }
 
-  function onMouseMove(e) {
-    if (!isDragging) return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      hasMoved = true;
+  function flushDwellTime() {
+    if (!state.currentVisitId || !state.categoryId) return;
+    if (state.dwellVisibleSince !== null) {
+      state.dwellAccumMs += Math.max(0, Date.now() - state.dwellVisibleSince);
+      state.dwellVisibleSince = document.visibilityState === "visible" ? Date.now() : null;
     }
-
-    applyPosition({ x: initialLeft + dx, y: initialTop + dy });
+    const secs = Math.round(state.dwellAccumMs / 1000);
+    chrome.runtime.sendMessage({
+      type: "LOG_DWELL_TIME",
+      visitId: state.currentVisitId,
+      dwellSeconds: secs
+    }).catch(() => {});
   }
 
-  function onMouseUp(e) {
-    if (!isDragging) return;
-    isDragging = false;
-    hud.classList.remove("is-dragging");
-    window.removeEventListener("mousemove", onMouseMove, true);
-    window.removeEventListener("mouseup", onMouseUp, true);
+  document.addEventListener("visibilitychange", () => {
+    if (!state.currentVisitId || !state.categoryId) return;
+    if (document.visibilityState === "hidden") {
+      flushDwellTime();
+      state.dwellVisibleSince = null;
+    } else if (document.visibilityState === "visible") {
+      state.dwellVisibleSince = Date.now();
+    }
+  });
 
-    if (hasMoved) {
-      const currentX = parseFloat(hud.style.left);
-      const currentY = parseFloat(hud.style.top);
-      const finalPos = {
-        x: !isNaN(currentX) ? Math.round(currentX) : Math.round(hud.getBoundingClientRect().left),
-        y: !isNaN(currentY) ? Math.round(currentY) : Math.round(hud.getBoundingClientRect().top)
+  window.addEventListener("pagehide", () => {
+    flushDwellTime();
+  });
+
+  hud.addEventListener("click", (e) => {
+    if (e.target.closest("#ere-strip-logo") || e.target.closest("#ere-strip-game") || e.target.closest("#ere-strip-full-stats")) {
+      return;
+    }
+    if (e.target.closest("#ere-strip-add-q")) {
+      e.stopPropagation();
+      const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
+      window.open(`https://elon.report/extension?suggest=${encodeURIComponent(baseDomain)}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (e.target.closest("#ere-strip-settings")) {
+      e.stopPropagation();
+      chrome.runtime.sendMessage({ type: "OPEN_SETTINGS_PAGE" }).catch(() => {});
+      return;
+    }
+  });
+
+  // Customizable global keystroke to slide open / hide the top strip on BOTH tracked and untracked domains (0.5s)
+  window.addEventListener("keydown", (e) => {
+    if (state.isRecordingShortcut) return;
+    const combo = formatKeyCombo(e);
+    if (!combo) return;
+    const target = (state.stripToggleShortcut || "Alt+E").trim();
+    if (!target) return;
+
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    const isTyping = tag === "input" || tag === "textarea" || (e.target && e.target.isContentEditable);
+    if (isTyping && !e.altKey && !e.ctrlKey && !e.metaKey) return;
+
+    if (combo.toLowerCase() === target.toLowerCase()) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleStripVisibility();
+    }
+  }, true);
+
+  function attachPrivacySubmitListeners() {
+    modal.querySelectorAll(".ere-privacy-submit-btn").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const dom = btn.getAttribute("data-domain");
+        state.activeTab = 1;
+        state.submittingDomain = dom;
+        state.submittingCurrentCatId = 7;
+        state.isSubmittingDomain = true;
+        state.isReportMode = false;
+        chrome.storage.local.set({ activeTab: 1 }).catch(() => {});
+        renderModal();
       };
+    });
 
-      state.hudPosition = finalPos;
-      try {
-        localStorage.setItem("ere_hud_pos", JSON.stringify(finalPos));
-      } catch (e) {}
-      // 1. Immediately persist to local storage for zero-latency survival across page refresh
-      chrome.storage.local.set({ hudPosition: finalPos }).catch(() => {});
-
-      // 2. Also send message to background service worker for remote settings sync and cross-tab broadcast
-      chrome.runtime.sendMessage({
-        type: "SAVE_HUD_POS",
-        x: finalPos.x,
-        y: finalPos.y
-      }).catch(() => {});
-    } else {
-      toggleModal();
-    }
+    modal.querySelectorAll(".ere-privacy-report-btn").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const dom = btn.getAttribute("data-domain");
+        const catId = parseInt(btn.getAttribute("data-category-id") || "0", 10);
+        state.activeTab = 1;
+        state.submittingDomain = dom;
+        state.submittingCurrentCatId = catId;
+        state.isSubmittingDomain = true;
+        state.isReportMode = true;
+        chrome.storage.local.set({ activeTab: 1 }).catch(() => {});
+        renderModal();
+      };
+    });
   }
-
-  hud.addEventListener("mousedown", onMouseDown);
 
   function refreshPrivacyTab() {
     chrome.runtime.sendMessage({ type: "GET_PRIVACY_LOG" }).then((res) => {
@@ -807,12 +1005,24 @@
                 <span class="ere-pillar-badge" style="margin: 0; padding: 2px 7px; font-size: 10px; font-weight: 700;">
                   Pillar ${item.categoryId}: ${escapeHTML(cat.short || cat.name)}
                 </span>
-                <a class="ere-submit-link ere-privacy-report-btn" data-domain="${escapeHTML(item.domain)}" data-category-id="${item.categoryId}" style="color: #94a3b8; font-size: 10px; text-decoration: underline; cursor: pointer;">Report</a>
+                ${!item.isFinal ? `
+                  <a class="ere-submit-link ere-privacy-report-btn" data-domain="${escapeHTML(item.domain)}" data-category-id="${item.categoryId}" style="color: #94a3b8; font-size: 10px; text-decoration: underline; cursor: pointer;">Report</a>
+                ` : `
+                  <span style="color: #64748b; font-size: 9.5px; font-weight: 600;">Locked</span>
+                `}
               </div>
             ` : `
               <div style="display: flex; align-items: center; gap: 6px;">
-                <span style="color: #64748b; font-size: 10.5px;">Untracked</span>
-                <a class="ere-submit-link ere-privacy-submit-btn" data-domain="${escapeHTML(item.domain)}" style="color: #facc15; font-size: 11px; text-decoration: underline; cursor: pointer;">Submit</a>
+                ${item.isDoNotTrack ? `
+                  <span style="color: #94a3b8; font-size: 10.5px;">Do Not Track${item.isFinal ? ' (Final)' : ''}</span>
+                ` : `
+                  <span style="color: #facc15; font-size: 10.5px;">Not Tracked Yet</span>
+                `}
+                ${!item.isFinal ? `
+                  <a class="ere-submit-link ere-privacy-submit-btn" data-domain="${escapeHTML(item.domain)}" style="color: #facc15; font-size: 11px; text-decoration: underline; cursor: pointer;">Submit</a>
+                ` : `
+                  <span style="color: #64748b; font-size: 9.5px; font-weight: 600;">Locked</span>
+                `}
               </div>
             `}
           </div>
@@ -832,9 +1042,9 @@
     modal.innerHTML = `
       <div class="ere-header">
         <div class="ere-brand">
-          <div class="ere-logo-badge">ER</div>
+          <div class="ere-logo-badge ${state.isUpgradeAvailable ? 'is-upgrade' : ''}" ${state.isUpgradeAvailable ? 'title="Upgrade available" style="cursor: pointer;"' : ''}>ER</div>
           <div>
-            <div class="ere-brand-title">The Elon Report <span class="ere-version-tag">v${ERE_VERSION}</span></div>
+            <div class="ere-brand-title">The Elon Report <span class="ere-version-tag ${state.isUpgradeAvailable ? 'ere-pulse-badge is-upgrade' : ''}" ${state.isUpgradeAvailable ? 'title="Upgrade available" style="cursor: pointer;"' : ''}>v${ERE_VERSION}</span></div>
           </div>
         </div>
         <div class="ere-header-actions">
@@ -855,17 +1065,17 @@
           ${state.isSubmittingDomain ? `
             <div class="ere-card" style="border-top: 2px solid #c9a227;">
               <div class="ere-card-header">
-                <span>${state.isReportMode ? 'Report / Recategorize Domain' : 'Submit New Domain'}</span>
-                <span class="ere-tag" style="color: #facc15; background: rgba(201, 162, 39, 0.15);">Admin Queue</span>
+                <span>${state.isReportMode ? 'Report / Recategorize Site' : 'Suggest Site for Tracking'}</span>
+                <span class="ere-tag" style="color: #facc15; background: rgba(201, 162, 39, 0.15);">${state.isReportMode ? 'Update' : 'New Site'}</span>
               </div>
               <div style="margin: 10px 0 14px;">
-                <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 600; letter-spacing: 0.04em;">Target Domain</div>
+                <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 600; letter-spacing: 0.04em;">Website</div>
                 <div style="font-size: 14px; font-weight: 700; color: #f8fafc; margin-top: 3px; word-break: break-all;">
                   ${escapeHTML(state.submittingDomain || currentHost)}
                 </div>
               </div>
               <div style="margin-bottom: 16px;">
-                <label for="ere-select-category" style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 6px; letter-spacing: 0.04em;">Suggested Pillar Category</label>
+                <label for="ere-select-category" style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 6px; letter-spacing: 0.04em;">Topic Category</label>
                 <select id="ere-select-category" class="ere-select">
                   <option value="1" ${state.submittingCurrentCatId === 1 ? 'selected' : ''}>1. Transportation / Autonomous Vehicles</option>
                   <option value="2" ${state.submittingCurrentCatId === 2 ? 'selected' : ''}>2. Neurotechnology / Robotics & Automation</option>
@@ -880,7 +1090,7 @@
                 </select>
               </div>
               <div style="display: flex; gap: 8px;">
-                <button class="ere-btn" id="ere-btn-submit-domain">ADD TO ADMIN QUEUE</button>
+                <button class="ere-btn" id="ere-btn-submit-domain">SUBMIT SUGGESTION</button>
                 <button class="ere-btn secondary" id="ere-btn-cancel-submit" style="width: 35%;">Cancel</button>
               </div>
             </div>
@@ -922,30 +1132,55 @@
             <div class="ere-card">
               <div class="ere-card-header">
                 <span>Domain Classification</span>
-                ${cat ? `
-                  <button id="ere-btn-report-current-domain" style="padding: 2px 8px; font-size: 10px; font-weight: 600; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06); color: #f8fafc; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; line-height: 1.4; text-transform: uppercase;" title="Report or recategorize this domain">
-                    Actions
-                  </button>
-                ` : `
-                  <span class="ere-tag">${statusText}</span>
-                `}
+                ${cat ? (
+                  state.isFinal ? `
+                    <span class="ere-tag" style="background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">Tracked (Final)</span>
+                  ` : `
+                    <button id="ere-btn-report-current-domain" class="ere-pill-btn" style="padding: 3px 8px; font-size: 11px; font-weight: 600; border-radius: 4px; border: 1px solid rgba(250, 204, 21, 0.4); background: rgba(250, 204, 21, 0.1); color: #facc15; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; line-height: 1.4;" title="Report or recategorize this domain">
+                      ⚑ Report
+                    </button>
+                  `
+                ) : (
+                  state.isDoNotTrack ? `
+                    <span class="ere-tag" style="background: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);">${state.isFinal ? 'Do Not Track (Final)' : 'Do Not Track'}</span>
+                  ` : `
+                    <span class="ere-tag" style="background: rgba(234, 179, 8, 0.15); color: #facc15; border: 1px solid rgba(234, 179, 8, 0.3);">${state.isFinal ? 'Not Tracked Yet (Final)' : 'Not Tracked Yet'}</span>
+                  `
+                )}
               </div>
               <div class="ere-domain-badge" style="display: inline-block; font-size: 13.5px; font-weight: 700; padding: 4px 10px; border-radius: 6px; background: ${cat ? 'rgba(201, 162, 39, 0.15)' : 'rgba(255, 255, 255, 0.05)'}; color: ${cat ? '#facc15' : '#f8fafc'}; border: 1px solid ${cat ? 'rgba(201, 162, 39, 0.35)' : 'rgba(255, 255, 255, 0.1)'}; word-break: break-all;">
                 ${escapeHTML(currentHost)}
               </div>
               ${cat ? `
-                <div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: #94a3b8; word-break: break-word;">
-                  <span style="color: #cbd5e1; font-weight: 600;">Pillar ${cat.id}:</span> ${cat.name}
+                <div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: #94a3b8; word-break: break-word; display: flex; align-items: center; justify-content: space-between;">
+                  <div><span style="color: #cbd5e1; font-weight: 600;">Pillar ${cat.id}:</span> ${cat.name} ${state.isFinal ? '<span style="font-size: 11px; color: #64748b; margin-left: 6px;">(Locked)</span>' : ''}</div>
+                  ${!state.isFinal ? `
+                    <a class="ere-submit-link" id="ere-btn-report-current-domain-link" style="color: #facc15; font-size: 11px; text-decoration: underline; cursor: pointer; margin-left: 8px; flex-shrink: 0;">Report</a>
+                  ` : ''}
                 </div>
               ` : `
                 ${state.submissionMessage ? `
                   <div style="margin-top: 8px; font-size: 12px; color: #facc15; background: rgba(250, 204, 21, 0.1); border: 1px solid rgba(250, 204, 21, 0.25); padding: 8px 10px; border-radius: 6px; line-height: 1.4;">
-                    ✓ ${escapeHTML(state.submissionMessage)}
+                    ${state.submissionMessage.startsWith('✓') ? '' : '✓ '}${escapeHTML(state.submissionMessage)}
                   </div>
                 ` : `
-                  <div style="margin-top: 8px; font-size: 12px; color: #94a3b8; line-height: 1.5;">
-                    This domain is not in the active tracked database. <a class="ere-submit-link" id="ere-btn-start-submit">Add to Admin Queue</a>
-                  </div>
+                  ${state.isDoNotTrack ? `
+                    <div style="margin-top: 8px; font-size: 12px; color: #94a3b8; line-height: 1.5;">
+                      ${state.isFinal ? `
+                        This domain is marked as <strong>Do Not Track</strong> (Permanent / Locked). No telemetry is collected and classification cannot be edited.
+                      ` : `
+                        This domain is marked as <strong>Do Not Track</strong>. <a class="ere-submit-link" id="ere-btn-start-submit" style="color: #facc15; font-weight: 700; text-decoration: underline; cursor: pointer;">Suggest for Tracking</a>
+                      `}
+                    </div>
+                  ` : `
+                    <div style="margin-top: 8px; font-size: 12px; color: #94a3b8; line-height: 1.5;">
+                      ${state.isFinal ? `
+                        This domain is not tracked yet (Classification Locked).
+                      ` : `
+                        This domain is not in the active tracked database. <a class="ere-submit-link" id="ere-btn-start-submit" style="color: #facc15; font-weight: 700; text-decoration: underline; cursor: pointer;">Submit Domain</a>
+                      `}
+                    </div>
+                  `}
                 `}
               `}
             </div>
@@ -1017,37 +1252,49 @@
               ${renderPillarBars()}
             </div>
           </div>
+
+          <div class="ere-card" style="border-top: 2px solid #c9a227;">
+            <div class="ere-card-header" style="color: #facc15;">
+              <span>Public Explorer Stats</span>
+              <span class="ere-tag" style="color: #34d399; background: rgba(52, 211, 153, 0.12);">One-Way Hash</span>
+            </div>
+            <p style="margin: 6px 0 10px; font-size: 11px; color: #94a3b8; line-height: 1.45;">
+              Shareable link to view your verified merit and pillar progress on elon.report. Your private UUID is completely shielded and never saved in the link.
+            </p>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <a href="${state.statsUrl || 'https://elon.report/stats/'}" target="_blank" rel="noopener noreferrer" class="ere-btn" style="flex: 1; text-align: center; text-decoration: none; background: linear-gradient(135deg, #c9a227 0%, #eab308 100%); color: #0b0f19; font-weight: 700; padding: 6px 10px; font-size: 11px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;">
+                <span>View Personal Stats</span> <span>↗</span>
+              </a>
+              <button type="button" class="ere-btn secondary" id="ere-btn-copy-stats-link" style="flex: 0 0 auto; padding: 6px 10px; font-size: 11px;" title="Copy shareable stats link">
+                📋 Copy Link
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="ere-tab-panel ${state.activeTab === 3 ? 'is-active' : ''}" id="ere-panel-3">
           <div class="ere-card">
             <div class="ere-card-header">
-              <span>INTERFACE PREFERENCES</span>
-              <button id="ere-btn-reset-hud" style="padding: 2px 8px; font-size: 10px; font-weight: 600; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06); color: #f8fafc; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; line-height: 1.4; text-transform: none;">
-                RESET GUI
+              <span>BANNER &amp; BEHAVIOR</span>
+              <button type="button" id="ere-btn-open-full-settings" style="padding: 3px 9px; font-size: 10.5px; font-weight: 700; border-radius: 5px; border: 1px solid rgba(250, 204, 21, 0.4); background: rgba(250, 204, 21, 0.12); color: #facc15; cursor: pointer;">
+                Full Settings Page ↗
               </button>
             </div>
-            <div class="ere-pill-display-selector" style="margin-top: 10px; margin-bottom: 12px;">
-              <button type="button" class="ere-pill-display-btn ${(!state.hudDisplayMode || state.hudDisplayMode === 'total') ? 'is-active' : ''}" data-mode="total" title="Total Visits for all tracked domains (default with live updates)">
-                Total Visits<br><span style="font-size: 9px; opacity: 0.8; font-weight: normal;">(Default - Live)</span>
-              </button>
-              <button type="button" class="ere-pill-display-btn ${(state.hudDisplayMode === 'unique' || state.hudDisplayMode === 'visits') ? 'is-active' : ''}" data-mode="unique" title="Unique visitors for current domain">
-                Unique Visitors<br><span style="font-size: 9px; opacity: 0.8; font-weight: normal;">(Current Domain)</span>
-              </button>
-              <button type="button" class="ere-pill-display-btn ${state.hudDisplayMode === 'rank' ? 'is-active' : ''}" data-mode="rank" title="Rank of the current domain in its category">
-                Domain Rank<br><span style="font-size: 9px; opacity: 0.8; font-weight: normal;">(Category #)</span>
-              </button>
-            </div>
-            <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); margin-bottom: 12px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <span class="ere-metric-label">Idle / Paused ERE Opacity</span>
-                <span class="ere-metric-val" id="ere-val-idle-opacity" style="color: #facc15; font-size: 12px; font-weight: 700;">${state.idleOpacity !== undefined ? state.idleOpacity : 100}%</span>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+              <div>
+                <div style="font-size: 12px; font-weight: 600; color: #f8fafc;">Toggle Top Banner Shortcut</div>
+                <div style="font-size: 10.5px; color: #94a3b8;">Slide strip open or hidden (0.5s)</div>
               </div>
-              <input type="range" id="ere-slider-idle-opacity" min="0" max="100" value="${state.idleOpacity !== undefined ? state.idleOpacity : 100}" class="ere-range-slider" />
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <button type="button" id="ere-btn-record-shortcut" style="padding: 4px 10px; font-size: 11px; font-weight: 700; font-family: monospace; border-radius: 5px; border: 1px solid rgba(250, 204, 21, 0.45); background: ${state.isRecordingShortcut ? '#facc15' : 'rgba(250, 204, 21, 0.12)'}; color: ${state.isRecordingShortcut ? '#080c14' : '#facc15'}; cursor: pointer;">
+                  ${state.isRecordingShortcut ? 'Press keys...' : escapeHTML(state.stripToggleShortcut || 'Alt+E')}
+                </button>
+                <button type="button" id="ere-btn-reset-shortcut" style="background: none; border: none; color: #94a3b8; font-size: 10px; text-decoration: underline; cursor: pointer;">Reset</button>
+              </div>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.06);">
               <div>
-                <div style="font-size: 12px; font-weight: 600; color: #f8fafc;">Bitcointalk Legacy Dark Theme</div>
+                <div style="font-size: 12px; font-weight: 600; color: #f8fafc;">Bitcointalk Dark Theme</div>
                 <div style="font-size: 10.5px; color: #94a3b8;">Dark forum styling (bitcointalk.org only)</div>
               </div>
               <label class="ere-switch">
@@ -1095,7 +1342,7 @@
 
             <div class="ere-card">
               <div class="ere-card-header">
-                <span>UUID</span>
+                <span>Master UUID (Private Key)</span>
                 <div style="display: flex; align-items: center; gap: 8px;">
                   <a class="ere-restore-link" id="ere-btn-start-restore" style="color: #94a3b8; font-size: 11px; text-decoration: underline; cursor: pointer;">Restore</a>
                   ${state.isUuidSaved ? `
@@ -1106,6 +1353,23 @@
               <div class="ere-uuid-box">
                 <span>${escapeHTML(state.uuid)}</span>
                 <button class="ere-copy-btn" id="ere-btn-copy-uuid">Copy</button>
+              </div>
+              <p style="margin: 4px 0 0; font-size: 10px; color: #64748b;">
+                Internal private token for backup and restoration. Never shared in public links.
+              </p>
+
+              <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255, 255, 255, 0.08);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <span style="font-size: 10px; font-weight: 700; color: #34d399; text-transform: uppercase;">Public Stats ID (Safe to Share)</span>
+                  <span style="font-size: 9px; color: #94a3b8;">One-Way Hash</span>
+                </div>
+                <div class="ere-uuid-box" style="border-color: rgba(52, 211, 153, 0.35);">
+                  <span style="color: #6ee7b7; font-size: 11px; font-family: monospace;">${escapeHTML(state.statsId || 'Generating...')}</span>
+                  <button class="ere-copy-btn" id="ere-btn-copy-stats-id">Copy</button>
+                </div>
+                <p style="margin: 4px 0 0; font-size: 10px; color: #64748b;">
+                  Derived via one-way hash. Linked to your master UUID only on our secure database.
+                </p>
               </div>
             </div>
           `}
@@ -1125,6 +1389,16 @@
               <span class="ere-metric-label">Last Synchronization</span>
               <span class="ere-metric-val" id="ere-val-last-sync">${formatDate(state.lastSyncTime)}</span>
             </div>
+            ${state.isUpgradeAvailable ? `
+              <div class="ere-metric-row" style="border-top: 1px dashed rgba(250, 204, 21, 0.3); padding-top: 6px; margin-top: 6px;">
+                <span class="ere-metric-label" style="color: #facc15; font-weight: 700;">Extension Update</span>
+                <span class="ere-metric-val">
+                  <a href="https://github.com/mlawrence06-lab/elon-report-extension/releases/latest" target="_blank" rel="noopener noreferrer" style="color: #facc15; text-decoration: underline; font-weight: 700;">
+                    v${escapeHTML(state.latestVersion || "New")} Available ↗
+                  </a>
+                </span>
+              </div>
+            ` : ''}
           </div>
         </div>
 
@@ -1217,34 +1491,15 @@
       }
     });
 
-    function attachPrivacySubmitListeners() {
-      modal.querySelectorAll(".ere-privacy-submit-btn").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          const dom = btn.getAttribute("data-domain");
-          state.activeTab = 1;
-          state.submittingDomain = dom;
-          state.submittingCurrentCatId = 7;
-          state.isSubmittingDomain = true;
-          state.isReportMode = false;
-          renderModal();
-        });
-      });
-
-      modal.querySelectorAll(".ere-privacy-report-btn").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          const dom = btn.getAttribute("data-domain");
-          const catId = parseInt(btn.getAttribute("data-category-id") || "0", 10);
-          state.activeTab = 1;
-          state.submittingDomain = dom;
-          state.submittingCurrentCatId = catId;
-          state.isSubmittingDomain = true;
-          state.isReportMode = true;
-          renderModal();
-        });
-      });
-    }
-
     attachPrivacySubmitListeners();
+
+    if (state.isUpgradeAvailable) {
+      const openRelease = () => {
+        window.open("https://github.com/mlawrence06-lab/elon-report-extension/releases/latest", "_blank", "noopener,noreferrer");
+      };
+      modal.querySelector(".ere-version-tag.is-upgrade")?.addEventListener("click", openRelease);
+      modal.querySelector(".ere-logo-badge.is-upgrade")?.addEventListener("click", openRelease);
+    }
 
     modal.querySelectorAll(".ere-tab-btn").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -1313,6 +1568,46 @@
       chrome.runtime.sendMessage({ type: "SAVE_BTT_DARK_THEME", enabled });
     });
 
+    modal.querySelector("#ere-btn-open-full-settings")?.addEventListener("click", () => {
+      chrome.runtime.sendMessage({ type: "OPEN_SETTINGS_PAGE" }).catch(() => {});
+      toggleModal(false);
+    });
+
+    modal.querySelector("#ere-btn-record-shortcut")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      state.isRecordingShortcut = true;
+      renderModal();
+      const captureKey = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          state.isRecordingShortcut = false;
+          window.removeEventListener("keydown", captureKey, true);
+          renderModal();
+          return;
+        }
+        const combo = formatKeyCombo(ev);
+        if (!combo) return;
+        state.isRecordingShortcut = false;
+        state.stripToggleShortcut = combo;
+        window.removeEventListener("keydown", captureKey, true);
+        chrome.runtime.sendMessage({ type: "SAVE_SHORTCUT", shortcut: combo });
+        updateHUD();
+        renderModal();
+      };
+      window.addEventListener("keydown", captureKey, true);
+    });
+
+    modal.querySelector("#ere-btn-reset-shortcut")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      state.isRecordingShortcut = false;
+      state.stripToggleShortcut = "Alt+E";
+      chrome.runtime.sendMessage({ type: "SAVE_SHORTCUT", shortcut: "Alt+E" });
+      updateHUD();
+      renderModal();
+    });
+
     modal.querySelectorAll(".ere-pill-display-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const mode = btn.getAttribute("data-mode");
@@ -1364,6 +1659,23 @@
       setTimeout(() => { e.target.textContent = "Copy"; }, 1500);
     });
 
+    modal.querySelector("#ere-btn-copy-stats-id")?.addEventListener("click", (e) => {
+      if (state.statsId) {
+        navigator.clipboard.writeText(state.statsId);
+        e.target.textContent = "Copied!";
+        setTimeout(() => { e.target.textContent = "Copy"; }, 1500);
+      }
+    });
+
+    modal.querySelector("#ere-btn-copy-stats-link")?.addEventListener("click", (e) => {
+      const url = state.statsUrl || `https://elon.report/stats/?id=${encodeURIComponent(state.statsId || "")}`;
+      if (url) {
+        navigator.clipboard.writeText(url);
+        e.target.textContent = "✓ Copied!";
+        setTimeout(() => { e.target.textContent = "📋 Copy Link"; }, 1500);
+      }
+    });
+
     modal.querySelector("#ere-btn-confirm-uuid-saved")?.addEventListener("click", async (e) => {
       e.target.textContent = "Saved & Verified!";
       e.target.disabled = true;
@@ -1413,6 +1725,9 @@
           state.uuid = res.uuid;
           state.isUuidSaved = true;
           state.isRestoringUuid = false;
+          if (res.statsId) state.statsId = res.statsId;
+          if (res.statsUrl) state.statsUrl = res.statsUrl;
+          if (res.registerUrl) state.registerUrl = res.registerUrl;
           if (res.stats) {
             state.personalStats = res.stats;
           }
@@ -1860,7 +2175,20 @@
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "PAUSE_STATE_CHANGED") {
+    if (msg.type === "UPGRADE_STATUS_UPDATED") {
+      state.isUpgradeAvailable = !!msg.isUpgradeAvailable;
+      if (msg.latestVersion) state.latestVersion = msg.latestVersion;
+      updateHUD();
+      if (state.isModalOpen) {
+        renderModal();
+      }
+    } else if (msg.type === "SHORTCUT_CHANGED") {
+      state.stripToggleShortcut = msg.shortcut || "Alt+E";
+      updateHUD();
+      if (state.isModalOpen && state.activeTab === 3) renderModal();
+    } else if (msg.type === "TOGGLE_STRIP") {
+      toggleStripVisibility();
+    } else if (msg.type === "PAUSE_STATE_CHANGED") {
       state.isPaused = msg.isPaused;
       updateHUD();
       renderModal();
@@ -1942,6 +2270,43 @@
         }
       }, 2500);
 
+      // Live re-evaluate current tab domain classification with fresh sync data
+      chrome.runtime.sendMessage({
+        type: "GET_INITIAL_STATE",
+        hostname: window.location.hostname,
+        pathname: window.location.pathname
+      }, (res) => {
+        if (res) {
+          state.category = res.category;
+          state.categoryId = res.categoryId;
+          state.domainStatus = res.domainStatus || (res.categoryId ? "tracked" : "not_tracked_yet");
+          state.isDoNotTrack = !!res.isDoNotTrack;
+          state.isNotTrackedYet = !!res.isNotTrackedYet;
+          state.isFinal = !!res.isFinal;
+          if (res.ranking) state.ranking = res.ranking;
+          updateHUD();
+          if (state.isModalOpen) {
+            renderModal();
+          }
+          if (state.categoryId && !state.isPaused) {
+            const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
+            chrome.runtime.sendMessage({
+              type: "LOG_PAGE_TRACK",
+              categoryId: state.categoryId,
+              hostname: window.location.hostname,
+              domain: baseDomain
+            }, (tRes) => {
+              if (tRes && tRes.tracked) {
+                state.personalStats = tRes.stats;
+                if (tRes.ranking) state.ranking = tRes.ranking;
+                updateHUD();
+              }
+            });
+            fetchTrendData(state.trendRange || "28d");
+          }
+        }
+      });
+
       updateHUD();
     } else if (msg.type === "HUD_DISPLAY_MODE_CHANGED") {
       state.hudDisplayMode = msg.mode;
@@ -1978,6 +2343,21 @@
       refreshPrivacyTab();
     }
   }, 5000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !state.isPaused) {
+      const currentMode = state.hudDisplayMode || "total";
+      if (currentMode === "total") {
+        chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
+          if (res && res.ok && res.totalVisitors !== undefined) {
+            setGlobalVisits(res.totalVisitors);
+          }
+        });
+      }
+    }
+  });
+
+  window.addEventListener("popstate", handleUrlChange);
 
   window.addEventListener("resize", () => {
     applyPosition(state.hudPosition);

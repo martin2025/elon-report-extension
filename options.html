@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Settings — The Elon Report Extension (ERE)</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="opt-header">
+    <div class="opt-container opt-header-inner">
+      <div class="opt-brand">
+        <span class="opt-mark">ER</span>
+        <div>
+          <div class="opt-brand-row">
+            <h1>THE ELON REPORT</h1>
+            <span class="opt-ver" id="opt-version">v1.2.36</span>
+          </div>
+          <div class="opt-sub">Extension Settings &amp; Identity</div>
+        </div>
+      </div>
+
+      <div class="opt-header-actions">
+        <button type="button" class="opt-pause-pill" id="btn-pause-toggle">
+          <span class="opt-status-dot" id="pause-dot"></span>
+          <span id="pause-label">Tracking Active</span>
+        </button>
+        <a href="https://elon.report/" target="_blank" rel="noopener noreferrer" class="opt-btn-ghost">elon.report ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="opt-container opt-main">
+    <!-- Action Required UUID Reminder (shown only until user confirms saved) -->
+    <section class="opt-banner" id="uuid-alert-banner" hidden>
+      <div class="opt-banner-body">
+        <div class="opt-banner-title">
+          <span>⚠️ Save Your Private Identity Key (UUID)</span>
+          <span class="opt-badge opt-badge-gold">Action Required</span>
+        </div>
+        <p>
+          Your ERE UUID is stored only in this browser until you back it up or link your forum account. Copy it below and keep it somewhere safe so you never lose your progress.
+        </p>
+      </div>
+      <button type="button" class="opt-btn-gold" id="btn-confirm-uuid">✓ I Have Saved My UUID</button>
+    </section>
+
+    <div class="opt-grid">
+      <!-- LEFT COLUMN: CONTROLS + IDENTITY + REGISTRY -->
+      <div class="opt-col">
+        <!-- 1. EXTENSION CONTROLS (ACTIVE SETTINGS ONLY) -->
+        <section class="opt-card">
+          <div class="opt-card-hdr">
+            <h2>Banner &amp; Behavior</h2>
+            <span class="opt-hint">Applies instantly across all tabs</span>
+          </div>
+
+          <div class="opt-setting-row">
+            <div class="opt-setting-info">
+              <div class="opt-setting-title">Toggle Top Banner Shortcut</div>
+              <div class="opt-setting-desc">Slide the top bar open or hidden (0.5s) on both tracked and untracked sites.</div>
+            </div>
+            <div class="opt-shortcut-group">
+              <button type="button" class="opt-shortcut-btn" id="btn-record-shortcut">Alt+E</button>
+              <button type="button" class="opt-link-muted" id="btn-reset-shortcut">Reset</button>
+            </div>
+          </div>
+
+          <div class="opt-setting-row">
+            <div class="opt-setting-info">
+              <div class="opt-setting-title">Bitcointalk Dark Theme</div>
+              <div class="opt-setting-desc">Instant dark theme styling on <code>bitcointalk.org</code> (no flash on load).</div>
+            </div>
+            <label class="opt-switch" aria-label="Toggle Bitcointalk Dark Theme">
+              <input type="checkbox" id="toggle-btt-dark">
+              <span class="opt-switch-track"></span>
+            </label>
+          </div>
+        </section>
+
+        <!-- 2. IDENTITY & FORUM LINK -->
+        <section class="opt-card">
+          <div class="opt-card-hdr">
+            <h2>Identity &amp; Account</h2>
+            <div class="opt-card-hdr-right">
+              <span class="opt-badge opt-badge-green" id="uuid-saved-badge" hidden>Saved</span>
+              <button type="button" class="opt-link-muted" id="btn-toggle-restore">Restore Key</button>
+            </div>
+          </div>
+
+          <!-- Inline Restore Form -->
+          <form class="opt-restore-box" id="form-restore-uuid" hidden>
+            <label for="input-restore-uuid">Paste a previously saved ERE UUID (<code>ere_...</code>)</label>
+            <div class="opt-restore-row">
+              <input type="text" id="input-restore-uuid" class="opt-input" placeholder="ere_xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx" required>
+              <button type="submit" class="opt-btn-gold">Restore</button>
+              <button type="button" class="opt-btn-ghost" id="btn-cancel-restore">Cancel</button>
+            </div>
+            <div class="opt-feedback" id="restore-feedback" hidden></div>
+          </form>
+
+          <div class="opt-key-block">
+            <div class="opt-key-label">
+              <span>Master UUID (Private Backup Key)</span>
+              <span class="opt-hint">Never share publicly</span>
+            </div>
+            <div class="opt-key-box">
+              <code id="val-uuid">Loading...</code>
+              <button type="button" class="opt-copy-btn" id="btn-copy-uuid">Copy</button>
+            </div>
+          </div>
+
+          <div class="opt-key-block">
+            <div class="opt-key-label">
+              <span style="color:#34d399;">Public Stats ID (One-Way Hash)</span>
+              <span class="opt-hint">Safe to share</span>
+            </div>
+            <div class="opt-key-box opt-key-box-green">
+              <code id="val-stats-id">Generating...</code>
+              <button type="button" class="opt-copy-btn" id="btn-copy-stats-id">Copy</button>
+            </div>
+          </div>
+
+          <div class="opt-action-bar">
+            <a href="https://elon.report/stats/" target="_blank" rel="noopener noreferrer" class="opt-btn-gold" id="link-personal-stats">View Personal Stats ↗</a>
+            <button type="button" class="opt-btn-ghost" id="btn-copy-stats-url">Copy Stats Link</button>
+            <a href="https://elon.report/register" target="_blank" rel="noopener noreferrer" class="opt-btn-ghost" id="link-register">Link Forum Account ↗</a>
+          </div>
+        </section>
+
+        <!-- 3. CURATED DOMAIN REGISTRY -->
+        <section class="opt-card">
+          <div class="opt-card-hdr">
+            <h2>Recognized Site Registry</h2>
+            <button type="button" class="opt-btn-ghost" id="btn-force-sync">Sync Now</button>
+          </div>
+
+          <div class="opt-stat-pair">
+            <div class="opt-mini-stat">
+              <span class="opt-mini-lbl">Active Sites</span>
+              <strong id="val-total-domains">—</strong>
+            </div>
+            <div class="opt-mini-stat">
+              <span class="opt-mini-lbl">Last Synced</span>
+              <strong id="val-last-sync">—</strong>
+            </div>
+          </div>
+
+          <div class="opt-upgrade-row" id="upgrade-row" hidden>
+            <span>New ERE version available:</span>
+            <a href="https://elon.report/extension" target="_blank" rel="noopener noreferrer" id="upgrade-link">Update ↗</a>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: PROGRESS + PRIVACY LOG -->
+      <div class="opt-col">
+        <!-- 4. MERIT & PILLAR PROGRESS -->
+        <section class="opt-card">
+          <div class="opt-card-hdr">
+            <h2>Your Activity &amp; Pillars</h2>
+            <span class="opt-hint">1 point per tracked site / 24h</span>
+          </div>
+
+          <div class="opt-stat-pair">
+            <div class="opt-mini-stat">
+              <span class="opt-mini-lbl">Tracked Visits</span>
+              <strong id="val-total-pages">0</strong>
+            </div>
+            <div class="opt-mini-stat">
+              <span class="opt-mini-lbl">Merit Points</span>
+              <strong id="val-merit-points" style="color:#facc15;">0 pts</strong>
+            </div>
+          </div>
+
+          <div class="opt-pillars" id="pillar-bars"></div>
+        </section>
+
+        <!-- 5. PRIVACY & 60-MIN TELEMETRY LOG -->
+        <section class="opt-card">
+          <div class="opt-card-hdr">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="opt-status-dot is-on"></span>
+              <h2>Zero-Surveillance Telemetry (60 Min)</h2>
+            </div>
+            <a href="https://elon.report/extension-privacy" target="_blank" rel="noopener noreferrer" class="opt-link-gold">Privacy Policy ↗</a>
+          </div>
+          <p class="opt-privacy-note">
+            Only root domains matching the curated registry are reported for rankings and merit. Unrecognized websites remain completely transparent with zero logging or network calls.
+          </p>
+          <div class="opt-log-list" id="privacy-log-list">
+            <div class="opt-empty">No recognized sites visited in the last 60 minutes.</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <div class="opt-toast" id="opt-toast" role="status" aria-live="polite"></div>
+  <script src="options.js"></script>
+</body>
+</html>

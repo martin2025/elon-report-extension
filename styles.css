@@ -15,85 +15,237 @@
 
 .ere-hud-pill {
   position: fixed;
-  z-index: 2147483647;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: auto;
-  min-width: 84px;
-  max-width: 140px;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100vw;
+  max-width: none;
   height: 28px;
-  padding: 0;
+  z-index: 2147483647;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
   box-sizing: border-box;
-  background: rgba(10, 14, 23, 0.92);
+  background: rgba(8, 12, 20, 0.96);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(201, 162, 39, 0.35);
-  border-radius: 7px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65), 0 0 10px rgba(201, 162, 39, 0.12);
-  cursor: pointer;
+  border: none;
+  border-bottom: 1px solid rgba(250, 204, 21, 0.38);
+  border-radius: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
   user-select: none;
-  touch-action: none;
   line-height: 1;
-  transition: opacity 0.25s ease, transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease, background 0.15s ease;
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.5s ease, border-color 0.2s ease, background 0.15s ease;
+}
+
+.ere-hud-pill.is-strip-open {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .ere-hud-pill:hover {
-  background: rgba(20, 27, 45, 0.96);
-  border-color: rgba(201, 162, 39, 0.75);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8), 0 0 14px rgba(201, 162, 39, 0.3);
-  transform: translateY(-1px);
+  background: rgba(13, 19, 33, 0.98);
+  border-bottom-color: rgba(250, 204, 21, 0.68);
 }
 
-.ere-hud-pill.is-dragging {
-  cursor: grabbing;
-  transform: scale(1.04);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.9), 0 0 18px rgba(201, 162, 39, 0.4);
+.ere-hud-pill.is-paused {
+  border-bottom-color: rgba(245, 158, 11, 0.45);
 }
 
-.ere-hud-pill.is-paused,
-.ere-hud-pill.is-untracked {
-  opacity: var(--ere-idle-opacity, 1);
-  border-color: rgba(201, 162, 39, 0.2);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+/* Unrecognized domains (unless manually summoned via shortcut) or collapsed strip: slid cleanly out of view over 0.5s */
+.ere-hud-pill.is-untracked:not(.is-manual-open),
+.ere-hud-pill.is-collapsed {
+  transform: translateY(-100%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  box-shadow: none !important;
 }
 
-.ere-hud-pill.is-paused:hover,
-.ere-hud-pill.is-paused.is-dragging,
-.ere-hud-pill.is-untracked:hover,
-.ere-hud-pill.is-untracked.is-dragging {
-  opacity: 1;
-  border-color: rgba(201, 162, 39, 0.75);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8), 0 0 14px rgba(201, 162, 39, 0.3);
+.ere-strip-add-q-btn {
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #facc15;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.ere-hud-left {
-  position: relative;
+.ere-strip-add-q-btn:hover {
+  background: #facc15;
+  color: #080c14;
+}
+
+.ere-strip-left {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+}
+
+.ere-strip-center {
+  justify-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 8px 0 10px;
+  gap: 10px;
+  min-width: 0;
   height: 100%;
   cursor: pointer;
+  padding: 0 10px;
+  border-radius: 4px;
+  transition: background 0.15s ease;
+}
+
+.ere-strip-center:hover {
+  background: rgba(250, 204, 21, 0.08);
+}
+
+.ere-strip-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+}
+
+.ere-strip-logo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+  color: #facc15;
+  cursor: pointer;
+}
+
+.ere-strip-logo-link:hover .ere-strip-brand {
+  color: #fef08a;
+}
+
+.ere-strip-logo-img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.ere-strip-brand {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #facc15;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
+.ere-strip-domain {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.ere-strip-pillar {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  border-radius: 4px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.ere-strip-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.ere-strip-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ere-strip-metric strong {
+  color: #facc15;
+  font-weight: 800;
+}
+
+.ere-strip-settings-link {
+  background: none;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.ere-strip-settings-link:hover {
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.ere-strip-game-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ere-strip-game-status:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.65);
+}
+
+.ere-strip-game-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
+  display: block;
 }
 
 .ere-hud-divider {
   width: 1px;
-  height: 14px;
+  height: 13px;
   align-self: center;
-  background: rgba(201, 162, 39, 0.25);
+  background: rgba(250, 204, 21, 0.24);
   flex-shrink: 0;
-}
-
-.ere-hud-right {
-  position: relative;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 10px 0 8px;
-  height: 100%;
-  cursor: pointer;
 }
 
 .ere-hud-indicator {
@@ -116,12 +268,6 @@
   transform: scale(1.2);
 }
 
-.ere-hud-pill.is-paused .ere-hud-indicator,
-.ere-hud-pill.is-untracked .ere-hud-indicator {
-  background: #64748b;
-  box-shadow: none;
-}
-
 @keyframes ere-hud-indicator-pulse {
   0% {
     transform: scale(1);
@@ -140,8 +286,14 @@
   }
 }
 
-.ere-hud-pill.needs-save:not(.is-paused) .ere-hud-indicator {
+.ere-hud-pill.needs-save .ere-hud-indicator {
   animation: ere-hud-indicator-pulse 2.2s infinite ease-in-out;
+}
+
+.ere-hud-pill.has-upgrade:not(.needs-save) .ere-hud-indicator {
+  background: #facc15 !important;
+  box-shadow: 0 0 8px #facc15 !important;
+  animation: none !important;
 }
 
 .ere-hud-value {
@@ -343,6 +495,29 @@
   border: 1px solid rgba(201, 162, 39, 0.35);
   letter-spacing: 0.02em;
   text-transform: none;
+}
+
+.ere-version-tag.is-upgrade {
+  animation: ere-badge-pulse 2s infinite ease-in-out;
+  border-color: #facc15;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.ere-version-tag.is-upgrade:hover {
+  filter: brightness(1.25);
+  transform: scale(1.06);
+}
+
+.ere-logo-badge.is-upgrade {
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.6);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.ere-logo-badge.is-upgrade:hover {
+  filter: brightness(1.2);
+  transform: scale(1.08);
 }
 
 .ere-header-actions {
@@ -1082,4 +1257,14 @@
 .ere-privacy-policy-link:hover {
   color: #93c5fd;
   text-decoration: underline;
+}
+
+.ere-submit-link {
+  cursor: pointer !important;
+  text-decoration: underline !important;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.ere-submit-link:hover {
+  opacity: 0.8;
 }

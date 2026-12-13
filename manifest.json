@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "The Elon Report Extension (ERE)",
-  "version": "1.2.11",
-  "description": "Merit-gated context tracking and intelligence across the 9 Elon Report Pillars.",
+  "version": "1.2.36",
+  "description": "Recognized-domain context tracking and intelligence across the 9 Elon Report Pillars.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -17,6 +17,10 @@
   "background": {
     "service_worker": "background.js",
     "type": "module"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "content_scripts": [
     {
@@ -43,7 +47,7 @@
       "resources": [
         "styles.css",
         "icons/*.png",
-        "data/domains/*.json",
+        "data/recognized_domains.json",
         "data/meta.json"
       ],
       "matches": [
@@ -67,5 +71,13 @@
       "512": "icons/icon512.png"
     },
     "default_title": "The Elon Report Extension (ERE)"
+  },
+  "commands": {
+    "toggle-ere-strip": {
+      "suggested_key": {
+        "default": "Alt+E"
+      },
+      "description": "Slide open or hide The Elon Report top banner"
+    }
   }
 }

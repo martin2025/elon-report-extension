@@ -1,7 +1,11 @@
-const TRACKING_API_URL = "https://elon.report/wp-json/ere/v1/track";
-const DEFAULT_SYNC_URL = "https://elon.report/wp-json/ere/v1/domains";
-const SUBMIT_DOMAIN_API_URL = "https://elon.report/wp-json/ere/v1/submit-domain";
-const GLOBAL_STATS_API_URL = "https://elon.report/wp-json/ere/v1/global-stats";
+const TRACKING_API_URL = "https://elon.report/api/ere/track";
+const DWELL_API_URL = "https://elon.report/api/ere/dwell";
+const DEFAULT_SYNC_URL = "https://elon.report/api/ere/domains";
+const SUBMIT_DOMAIN_API_URL = "https://elon.report/api/admin_queue.php?action=nominate_domain";
+const GLOBAL_STATS_API_URL = "https://elon.report/api/ere/global-stats";
+const SETTINGS_API_URL = "https://elon.report/api/ere/settings";
+const VERSION_API_URL = "https://elon.report/api/ere/version";
+const STATS_API_URL = "https://elon.report/api/ere/stats";
 const SYNC_ALARM_NAME = "ere_daily_domain_sync";
 
 export const CATEGORIES = {
@@ -33,8 +37,34 @@ function generateUUID() {
   });
 }
 
+/**
+ * Deterministically generates a one-way hash derived ID from a master UUID and namespace prefix.
+ * Produces identical output to server-side PHP implementation.
+ * Example: generateDerivedId('ere_12345', 'erstats') -> 'erstats_4c3107d6-9b56-460c-9bee-6e54430bb084'
+ */
+async function generateDerivedId(uuid, prefix = "erstats") {
+  const cleanPrefix = String(prefix || "erstats").toLowerCase().replace(/[^a-z0-9_-]/g, "") || "erstats";
+  const cleanUuid = String(uuid || "").trim();
+  if (!cleanUuid) return "";
+
+  const msgBuffer = new TextEncoder().encode(cleanPrefix + ":" + cleanUuid);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", msgBuffer);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  const hex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+
+  const p1 = hex.substring(0, 8);
+  const p2 = hex.substring(8, 12);
+  const p3 = "4" + hex.substring(13, 16);
+  const b = (parseInt(hex.substring(16, 18), 16) & 0x3f) | 0x80;
+  const p4 = b.toString(16).padStart(2, "0") + hex.substring(18, 20);
+  const p5 = hex.substring(20, 32);
+
+  return `${cleanPrefix}_${p1}-${p2}-${p3}-${p4}-${p5}`;
+}
+
 async function broadcastMessage(info) {
   try {
+    chrome.runtime.sendMessage(info).catch(() => {});
     const tabs = await chrome.tabs.query({});
     for (const t of tabs) {
       if (t.id) {
@@ -47,34 +77,45 @@ async function broadcastMessage(info) {
 let lastFetchTime = 0;
 let cachedGlobalTotal = 0;
 
-// Load persisted total immediately on boot
-chrome.storage.local.get(["totalTrackedVisitors"], (res) => {
+// Load persisted total and upgrade status immediately on boot
+chrome.storage.local.get(["totalTrackedVisitors", "latestVersion"], (res) => {
   if (res && res.totalTrackedVisitors) {
     const val = parseInt(res.totalTrackedVisitors, 10);
     if (!isNaN(val) && val > 0) {
       cachedGlobalTotal = val;
     }
   }
+  const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+  const isUpgrade = res && res.latestVersion ? isMajorOrMinorUpgrade(res.latestVersion, currentVersion) : false;
+  chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
+  updateExtensionBadge(isUpgrade, res?.latestVersion);
   fetchGlobalStats().catch(() => {});
 });
 
 function recordGlobalTotal(newTotal) {
   const n = parseInt(newTotal, 10);
   if (!isNaN(n) && n > 0) {
-    cachedGlobalTotal = n;
-    lastFetchTime = Date.now();
-    chrome.storage.local.set({ totalTrackedVisitors: n }).catch(() => {});
-    broadcastMessage({ type: "GLOBAL_STATS_UPDATED", totalVisitors: n });
-    return n;
+    if (n > cachedGlobalTotal) {
+      cachedGlobalTotal = n;
+      lastFetchTime = Date.now();
+      chrome.storage.local.set({ totalTrackedVisitors: cachedGlobalTotal }).catch(() => {});
+      broadcastMessage({ type: "GLOBAL_STATS_UPDATED", totalVisitors: cachedGlobalTotal });
+    }
+    return cachedGlobalTotal;
   }
   return cachedGlobalTotal;
 }
 
+let isFetchingStats = false;
 async function fetchGlobalStats() {
   const now = Date.now();
-  if (cachedGlobalTotal > 0 && (now - lastFetchTime) < 2000) {
+  if (cachedGlobalTotal > 0 && (now - lastFetchTime) < 3000) {
     return cachedGlobalTotal;
   }
+  if (isFetchingStats) {
+    return cachedGlobalTotal;
+  }
+  isFetchingStats = true;
   try {
     const res = await fetch(`${GLOBAL_STATS_API_URL}?_t=${now}`, {
       headers: { "Accept": "application/json" },
@@ -87,21 +128,30 @@ async function fetchGlobalStats() {
         recordGlobalTotal(count);
       }
     }
-  } catch (e) {}
+  } catch (e) {} finally {
+    isFetchingStats = false;
+  }
   return cachedGlobalTotal;
 }
 
+// Background polling ticker to keep global visit stats fresh
+setInterval(() => {
+  fetchGlobalStats().catch(() => {});
+}, 5000);
+
 chrome.runtime.onInstalled.addListener(async () => {
   try {
-    chrome.contextMenus.create({
-      id: "ere-toggle-pause",
-      title: "Pause / Resume Tracking",
-      contexts: ["action"]
-    });
-    chrome.contextMenus.create({
-      id: "ere-reset-hud",
-      title: "Reset ERE (Position & Transparency)",
-      contexts: ["action"]
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: "ere-open-settings",
+        title: "Open ERE Settings",
+        contexts: ["action"]
+      });
+      chrome.contextMenus.create({
+        id: "ere-toggle-pause",
+        title: "Pause / Resume Tracking",
+        contexts: ["action"]
+      });
     });
   } catch (e) {}
 
@@ -163,14 +213,14 @@ chrome.runtime.onInstalled.addListener(async () => {
       const metaRes = await fetch(chrome.runtime.getURL("data/meta.json"));
       if (metaRes.ok) {
         const meta = await metaRes.json();
-        updates.domainCount = meta.count || 1377451;
+        updates.domainCount = meta.count || 421;
         updates.lastSyncTime = meta.updated_at ? meta.updated_at * 1000 : Date.now();
         if (meta.level_thresholds) {
           updates.levelThresholds = meta.level_thresholds;
         }
       }
     } catch (e) {
-      updates.domainCount = 1377451;
+      updates.domainCount = 421;
       updates.lastSyncTime = Date.now();
     }
   }
@@ -184,24 +234,33 @@ chrome.runtime.onInstalled.addListener(async () => {
   syncDomains().catch(() => {});
 });
 
+chrome.action.onClicked.addListener((tab) => {
+  if (tab && tab.id) {
+    chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_STRIP" }).catch(() => {});
+  }
+});
+
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener(async (command) => {
+    if (command === "toggle-ere-strip") {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs && tabs[0] && tabs[0].id) {
+          chrome.tabs.sendMessage(tabs[0].id, { type: "TOGGLE_STRIP" }).catch(() => {});
+        }
+      } catch (e) {}
+    }
+  });
+}
+
 chrome.contextMenus.onClicked.addListener(async (info) => {
   if (info.menuItemId === "ere-toggle-pause") {
     const { isPaused } = await chrome.storage.local.get("isPaused");
     const next = !isPaused;
     await chrome.storage.local.set({ isPaused: next });
     broadcastMessage({ type: "PAUSE_STATE_CHANGED", isPaused: next });
-  } else if (info.menuItemId === "ere-reset-hud") {
-    await chrome.storage.local.set({ hudPosition: { x: null, y: null }, idleOpacity: 100 });
-    broadcastMessage({ type: "HUD_POS_CHANGED", x: null, y: null });
-    broadcastMessage({ type: "IDLE_OPACITY_CHANGED", opacity: 100 });
-    const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
-    if (ere_uuid) {
-      fetch("https://elon.report/wp-json/ere/v1/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uuid: ere_uuid, settings: { hudPosition: { x: null, y: null }, idleOpacity: 100 } })
-      }).catch(() => {});
-    }
+  } else if (info.menuItemId === "ere-open-settings") {
+    chrome.runtime.openOptionsPage();
   }
 });
 
@@ -267,7 +326,7 @@ function openDomainDB(timeoutMs = 200) {
   });
 }
 
-async function applyDeltaSyncToIndexedDB(newDomains, removedDomains, excludedList, meta) {
+async function applyDeltaSyncToIndexedDB(newDomains, removedDomains, excludedList, finalList, meta) {
   const db = await openDomainDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(["domains", "meta"], "readwrite");
@@ -284,24 +343,74 @@ async function applyDeltaSyncToIndexedDB(newDomains, removedDomains, excludedLis
       }
     }
 
+    const isFullSync = meta && meta.is_incremental === false;
+
+    // 1. Process Excluded List (Domains we do NOT track)
     const metaReq = metaStore.get("excluded");
     metaReq.onsuccess = () => {
-      const currentExcluded = new Set(metaReq.result || []);
-      if (Array.isArray(excludedList)) {
-        for (const d of excludedList) currentExcluded.add(d);
+      let currentExcluded;
+      if (isFullSync && Array.isArray(excludedList)) {
+        currentExcluded = new Set(excludedList);
+      } else {
+        currentExcluded = new Set(metaReq.result || []);
+        if (Array.isArray(excludedList)) {
+          for (const d of excludedList) currentExcluded.add(d);
+        }
       }
       if (Array.isArray(removedDomains)) {
         for (const d of removedDomains) currentExcluded.add(d);
       }
-      metaStore.put(Array.from(currentExcluded), "excluded");
-
-      if (meta) {
-        for (const [k, v] of Object.entries(meta)) {
-          metaStore.put(v, k);
+      // CRITICAL: Any domain in newDomains is active and must NOT be excluded
+      for (const dom of Object.keys(newDomains)) {
+        currentExcluded.delete(dom);
+      }
+      // Ensure domStore does not retain excluded domains
+      for (const d of currentExcluded) {
+        if (!newDomains[d]) {
+          domStore.delete(d);
         }
       }
+
+      metaStore.put(Array.from(currentExcluded), "excluded");
+
+      // 2. Process Final List (Domains permanently locked)
+      const finalReq = metaStore.get("final");
+      finalReq.onsuccess = () => {
+        let currentFinal;
+        if (isFullSync && Array.isArray(finalList)) {
+          currentFinal = new Set(finalList);
+        } else {
+          currentFinal = new Set(finalReq.result || []);
+          if (Array.isArray(finalList)) {
+            for (const d of finalList) currentFinal.add(d);
+          }
+        }
+        metaStore.put(Array.from(currentFinal), "final");
+
+        if (meta) {
+          for (const [k, v] of Object.entries(meta)) {
+            metaStore.put(v, k);
+          }
+        }
+      };
+      finalReq.onerror = () => {
+        if (Array.isArray(finalList)) {
+          metaStore.put(finalList, "final");
+        }
+        if (meta) {
+          for (const [k, v] of Object.entries(meta)) {
+            metaStore.put(v, k);
+          }
+        }
+      };
     };
     metaReq.onerror = () => {
+      if (Array.isArray(excludedList)) {
+        metaStore.put(excludedList, "excluded");
+      }
+      if (Array.isArray(finalList)) {
+        metaStore.put(finalList, "final");
+      }
       if (meta) {
         for (const [k, v] of Object.entries(meta)) {
           metaStore.put(v, k);
@@ -312,6 +421,107 @@ async function applyDeltaSyncToIndexedDB(newDomains, removedDomains, excludedLis
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+function isMajorOrMinorUpgrade(latestVer, currentVer) {
+  const p1 = (latestVer || "").replace(/^v/i, "").split(/[\.-]/).map(n => parseInt(n, 10) || 0);
+  const p2 = (currentVer || "").replace(/^v/i, "").split(/[\.-]/).map(n => parseInt(n, 10) || 0);
+  const major1 = p1[0] || 0;
+  const minor1 = p1[1] || 0;
+  const major2 = p2[0] || 0;
+  const minor2 = p2[1] || 0;
+
+  if (major1 > major2) return true;
+  if (major1 === major2 && minor1 > minor2) return true;
+  return false;
+}
+
+function updateExtensionBadge(isUpgradeAvailable, latest) {
+  try {
+    if (chrome.action) {
+      if (isUpgradeAvailable) {
+        chrome.action.setTitle({ title: "Upgrade available" });
+        chrome.action.setBadgeText({ text: "UP" });
+        chrome.action.setBadgeBackgroundColor({ color: "#facc15" });
+        if (chrome.action.setBadgeTextColor) {
+          chrome.action.setBadgeTextColor({ color: "#000000" });
+        }
+      } else {
+        const ver = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+        chrome.action.setTitle({ title: `The Elon Report Extension v${ver}` });
+        chrome.action.setBadgeText({ text: "" });
+      }
+    }
+  } catch (e) {}
+}
+
+async function checkExtensionVersion(reportedVer = null, force = false) {
+  try {
+    let latest = reportedVer;
+
+    if (!latest) {
+      const storage = await chrome.storage.local.get(["lastVersionCheckTime", "latestVersion"]);
+      const now = Date.now();
+      const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+      if (!force && storage.lastVersionCheckTime && (now - storage.lastVersionCheckTime < 15 * 60 * 1000) && storage.latestVersion) {
+        const isUpgrade = isMajorOrMinorUpgrade(storage.latestVersion, currentVersion);
+        await chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
+        updateExtensionBadge(isUpgrade, storage.latestVersion);
+        return { isUpgradeAvailable: isUpgrade, latest: storage.latestVersion };
+      }
+
+      // 1. Try elon.report version API
+      try {
+        const verRes = await fetch(VERSION_API_URL, { cache: "no-cache" });
+        if (verRes.ok) {
+          const verData = await verRes.json();
+          if (verData && verData.version) {
+            latest = verData.version;
+          }
+        }
+      } catch (e) {}
+
+      // 2. Fallback to GitHub Releases API if needed
+      if (!latest) {
+        try {
+          const ghRes = await fetch("https://api.github.com/repos/mlawrence06-lab/elon-report-extension/releases/latest", {
+            headers: { "User-Agent": "ElonReportExtension" }
+          });
+          if (ghRes.ok) {
+            const ghData = await ghRes.json();
+            if (ghData && ghData.tag_name) {
+              latest = ghData.tag_name.replace(/^v/i, "");
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (!latest) return null;
+
+    const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+    const isUpgradeAvailable = isMajorOrMinorUpgrade(latest, currentVersion);
+
+    await chrome.storage.local.set({
+      latestVersion: latest,
+      isUpgradeAvailable: isUpgradeAvailable,
+      lastVersionCheckTime: Date.now()
+    });
+
+    updateExtensionBadge(isUpgradeAvailable, latest);
+
+    broadcastMessage({
+      type: "UPGRADE_STATUS_UPDATED",
+      isUpgradeAvailable,
+      latestVersion: latest,
+      currentVersion
+    });
+
+    return { isUpgradeAvailable, latest, current: currentVersion };
+  } catch (err) {
+    console.warn("Version check error:", err);
+    return null;
+  }
 }
 
 let isSyncInProgress = false;
@@ -337,21 +547,25 @@ async function syncDomains(force = false) {
 
     if (!force && storage.domainCount > 0 && lastSync > 0 && (now - lastSync < 24 * 60 * 60 * 1000)) {
       isSyncInProgress = false;
+      checkExtensionVersion(null, force).catch(() => {});
       return { status: "cached", lastSync, totalDomains: storage.domainCount };
     }
 
     broadcastMessage({ type: "SYNC_PROGRESS", text: "Checking for new records..." });
 
-    const sinceParam = lastSync > 0 ? lastSync : 0;
-    const url = `${DEFAULT_SYNC_URL}?since=${sinceParam}`;
-    const res = await fetch(url, {
-      headers: { "If-Modified-Since": new Date(lastSync).toUTCString() },
-      cache: "no-cache"
-    });
+    const sinceParam = force ? 0 : (lastSync > 0 ? lastSync : 0);
+    const url = `${DEFAULT_SYNC_URL}?since=${sinceParam}${force ? "&force=1" : ""}`;
+    const fetchHeaders = { cache: "no-cache" };
+    if (!force && lastSync > 0) {
+      fetchHeaders.headers = { "If-Modified-Since": new Date(lastSync).toUTCString() };
+    }
+    const res = await fetch(url, fetchHeaders);
 
     if (res.status === 304) {
       await chrome.storage.local.set({ lastSyncTime: now });
-      const currentCount = storage.domainCount || 1377451;
+      const currentCount = storage.domainCount || 421;
+      const reportedVer = res.headers.get("X-ERE-Latest-Version") || null;
+      checkExtensionVersion(reportedVer, force).catch(() => {});
       broadcastMessage({ type: "DOMAINS_SYNC_COMPLETED", totalDomains: currentCount, lastSync: now, newCount: 0, removedCount: 0 });
       isSyncInProgress = false;
       return { status: "not_modified", lastSync: now, totalDomains: currentCount, newCount: 0, removedCount: 0 };
@@ -363,12 +577,15 @@ async function syncDomains(force = false) {
       const removedDomains = Array.isArray(data.removed) ? data.removed : [];
       const newCount = Object.keys(newDomains).length;
       const removedCount = removedDomains.length;
-      const totalCount = data.count || ((storage.domainCount || 1377451) + newCount - removedCount);
+      const totalCount = data.count || ((storage.domainCount || 421) + newCount - removedCount);
+      const reportedVer = data.latest_extension_version || res.headers.get("X-ERE-Latest-Version") || null;
+      checkExtensionVersion(reportedVer, force).catch(() => {});
 
-      if (newCount > 0 || removedCount > 0) {
+      if (newCount > 0 || removedCount > 0 || data.is_incremental === false || Array.isArray(data.excluded) || Array.isArray(data.final)) {
         broadcastMessage({ type: "SYNC_PROGRESS", text: `Syncing ${newCount} added, ${removedCount} removed...` });
         const excluded = Array.isArray(data.excluded) ? data.excluded : [];
-        await applyDeltaSyncToIndexedDB(newDomains, removedDomains, excluded, { count: totalCount, lastSync: now });
+        const finalList = Array.isArray(data.final) ? data.final : [];
+        await applyDeltaSyncToIndexedDB(newDomains, removedDomains, excluded, finalList, { count: totalCount, lastSync: now, is_incremental: data.is_incremental });
       }
 
       const toSet = {
@@ -390,8 +607,9 @@ async function syncDomains(force = false) {
   }
 
   isSyncInProgress = false;
+  checkExtensionVersion(null, force).catch(() => {});
   const storage = await chrome.storage.local.get(["domainCount", "lastSyncTime"]);
-  const currentCount = storage.domainCount || 1377451;
+  const currentCount = storage.domainCount || 421;
   broadcastMessage({ type: "DOMAINS_SYNC_COMPLETED", totalDomains: currentCount, lastSync: storage.lastSyncTime || null, newCount: 0, removedCount: 0 });
   return { status: "fallback", lastSync: storage.lastSyncTime || null, totalDomains: currentCount, newCount: 0, removedCount: 0 };
 }
@@ -408,9 +626,6 @@ const SUBREDDIT_MAP = {
   "elonmusk": 9, "twitter": 9, "x_twitter": 9, "freespeech": 9
 };
 
-const SHARD_CACHE = new Map();
-const MAX_SHARD_CACHE = 40;
-
 function getBaseDomain(hostname, pathname) {
   const cleanHost = (hostname || "").toLowerCase().replace(/^www\./, "");
   if (cleanHost === "reddit.com" || cleanHost.endsWith(".reddit.com")) {
@@ -424,34 +639,58 @@ function getBaseDomain(hostname, pathname) {
   return cleanHost;
 }
 
+let RECOGNIZED_MAP_CACHE = null;
+
 async function lookupBundledShard(domain) {
   if (!domain) return null;
-  const prefix = domain.slice(0, 2).toLowerCase();
-  const shardKey = /^[a-z0-9]{2}$/.test(prefix) ? prefix : "misc";
-
-  if (SHARD_CACHE.has(shardKey)) {
-    const data = SHARD_CACHE.get(shardKey);
-    return data && data[domain] !== undefined ? data[domain] : null;
-  }
-
-  try {
-    const url = chrome.runtime.getURL(`data/domains/${shardKey}.json`);
-    const res = await fetch(url);
-    if (res.ok) {
-      const data = await res.json();
-      if (SHARD_CACHE.size >= MAX_SHARD_CACHE) {
-        const firstKey = SHARD_CACHE.keys().next().value;
-        SHARD_CACHE.delete(firstKey);
+  if (!RECOGNIZED_MAP_CACHE) {
+    try {
+      const url = chrome.runtime.getURL("data/recognized_domains.json");
+      const res = await fetch(url);
+      if (res.ok) {
+        RECOGNIZED_MAP_CACHE = await res.json();
       }
-      SHARD_CACHE.set(shardKey, data);
-      return data && data[domain] !== undefined ? data[domain] : null;
+    } catch (e) {
+      RECOGNIZED_MAP_CACHE = {};
     }
-  } catch (e) {}
-  return null;
+  }
+  return RECOGNIZED_MAP_CACHE && RECOGNIZED_MAP_CACHE[domain] !== undefined
+    ? RECOGNIZED_MAP_CACHE[domain]
+    : null;
 }
 
-async function classifyUrlAsync(hostname, pathname) {
-  if (!hostname) return null;
+const CORE_FINAL_SEEDS = new Set([
+  "tesla.com", "electrek.co", "insideevs.com", "boringcompany.com",
+  "neuralink.com", "biorxiv.org", "cybernetics.org",
+  "x.ai", "grok.com", "openai.com", "anthropic.com", "arxiv.org",
+  "spacex.com", "starlink.com", "nasa.gov", "spacenews.com", "space.com",
+  "solar.com", "pv-magazine.com",
+  "sec.gov", "tradingview.com", "bloomberg.com", "wsj.com", "seekingalpha.com", "robinhood.com",
+  "bitcointalk.org", "mempool.space", "binance.com", "coinbase.com", "stake.com", "dexscreener.com", "pump.fun",
+  "x.com", "twitter.com",
+  "google.com", "gmail.com", "mail.google.com", "inbox.google.com", "google.ca", "google.co.uk",
+  "outlook.com", "outlook.live.com", "hotmail.com", "live.com", "msn.com", "mail.live.com",
+  "yahoo.com", "mail.yahoo.com", "aol.com", "mail.aol.com",
+  "proton.me", "protonmail.com", "mail.proton.me",
+  "icloud.com", "mail.icloud.com",
+  "zoho.com", "mail.zoho.com",
+  "fastmail.com", "gmx.com", "gmx.net", "tuta.com", "tutanota.com",
+  "mail.ru", "yandex.com", "mail.yandex.com", "mail.com",
+  "reddit.com"
+]);
+
+async function getDomainStatusAsync(hostname, pathname) {
+  if (!hostname) {
+    return {
+      status: "not_tracked_yet",
+      categoryId: null,
+      category: null,
+      isTracked: false,
+      isDoNotTrack: false,
+      isNotTrackedYet: true,
+      isFinal: false
+    };
+  }
   const cleanHost = hostname.toLowerCase().replace(/^www\./, "");
 
   if (cleanHost === "reddit.com" || cleanHost.endsWith(".reddit.com")) {
@@ -459,25 +698,44 @@ async function classifyUrlAsync(hostname, pathname) {
       const match = pathname.match(/^\/r\/([a-zA-Z0-9_]+)/i);
       if (match && match[1]) {
         const sub = match[1].toLowerCase();
-        if (SUBREDDIT_MAP[sub]) return SUBREDDIT_MAP[sub];
+        if (SUBREDDIT_MAP[sub]) {
+          const catId = SUBREDDIT_MAP[sub];
+          return {
+            status: "tracked",
+            categoryId: catId,
+            category: CATEGORIES[catId] || null,
+            isTracked: true,
+            isDoNotTrack: false,
+            isNotTrackedYet: false,
+            isFinal: true
+          };
+        }
       }
     }
-    return null;
+    return {
+      status: "do_not_track",
+      categoryId: null,
+      category: null,
+      isTracked: false,
+      isDoNotTrack: true,
+      isNotTrackedYet: false,
+      isFinal: true
+    };
   }
 
   // 1. Fast path: Check bundled shards first (instant < 1ms, zero lock)
-  const bundledDirect = await lookupBundledShard(cleanHost);
-  if (bundledDirect !== null && bundledDirect !== undefined) return bundledDirect;
-
+  let bundledDirect = await lookupBundledShard(cleanHost);
   const parts = cleanHost.split(".");
-  if (parts.length > 2) {
+  let bundledRoot = null;
+  if (bundledDirect === null && parts.length > 2) {
     const rootDomain = parts.slice(-2).join(".");
-    const bundledRoot = await lookupBundledShard(rootDomain);
-    if (bundledRoot !== null && bundledRoot !== undefined) return bundledRoot;
+    bundledRoot = await lookupBundledShard(rootDomain);
   }
+  const bundledMatch = (bundledDirect !== null && bundledDirect !== undefined) ? bundledDirect : bundledRoot;
 
-  // 2. Fallback to IndexedDB (for dynamically synced domains or excluded domains)
+  // 2. Fallback to IndexedDB (for dynamically synced domains, excluded domains, and finalized status)
   let isExcluded = false;
+  let isFinal = CORE_FINAL_SEEDS.has(cleanHost) || (parts.length > 2 && CORE_FINAL_SEEDS.has(parts.slice(-2).join(".")));
   let idbMatch = null;
   let idbRootMatch = null;
 
@@ -499,56 +757,107 @@ async function classifyUrlAsync(hostname, pathname) {
         const domStore = tx.objectStore("domains");
         const metaStore = tx.objectStore("meta");
 
-        const metaReq = metaStore.get("excluded");
-        metaReq.onsuccess = () => {
-          const excludedArr = metaReq.result || [];
-          const excludedSet = new Set(excludedArr);
-          if (excludedSet.has(cleanHost)) {
-            isExcluded = true;
-            done();
-            return;
+        const domReq = domStore.get(cleanHost);
+        domReq.onsuccess = () => {
+          if (domReq.result !== undefined) {
+            idbMatch = domReq.result;
           }
 
-          const domReq = domStore.get(cleanHost);
-          domReq.onsuccess = () => {
-            if (domReq.result !== undefined) {
-              idbMatch = domReq.result;
-              done();
-              return;
-            }
-            if (parts.length > 2) {
+          const metaReq = metaStore.get("excluded");
+          metaReq.onsuccess = () => {
+            const excludedArr = metaReq.result || [];
+            const excludedSet = new Set(excludedArr);
+            if (excludedSet.has(cleanHost)) {
+              isExcluded = true;
+            } else if (parts.length > 2) {
               const rootDomain = parts.slice(-2).join(".");
               if (excludedSet.has(rootDomain)) {
                 isExcluded = true;
-                done();
-                return;
               }
-              const rootReq = domStore.get(rootDomain);
-              rootReq.onsuccess = () => {
-                if (rootReq.result !== undefined) {
-                  idbRootMatch = rootReq.result;
-                }
-                done();
-              };
-              rootReq.onerror = () => done();
-            } else {
-              done();
             }
+
+            const finalReq = metaStore.get("final");
+            finalReq.onsuccess = () => {
+              const finalArr = finalReq.result || [];
+              const finalSet = new Set(finalArr);
+              if (finalSet.has(cleanHost)) {
+                isFinal = true;
+              } else if (parts.length > 2) {
+                const rootDomain = parts.slice(-2).join(".");
+                if (finalSet.has(rootDomain)) {
+                  isFinal = true;
+                }
+              }
+
+              if (idbMatch === null && parts.length > 2) {
+                const rootDomain = parts.slice(-2).join(".");
+                const rootReq = domStore.get(rootDomain);
+                rootReq.onsuccess = () => {
+                  if (rootReq.result !== undefined) {
+                    idbRootMatch = rootReq.result;
+                  }
+                  done();
+                };
+                rootReq.onerror = () => done();
+              } else {
+                done();
+              }
+            };
+            finalReq.onerror = () => done();
           };
-          domReq.onerror = () => done();
+          metaReq.onerror = () => done();
         };
-        metaReq.onerror = () => done();
+        domReq.onerror = () => done();
       } catch (txErr) {
         done();
       }
     });
   } catch (err) {}
 
-  if (isExcluded) return null;
-  if (idbMatch !== null && idbMatch !== undefined) return idbMatch;
-  if (idbRootMatch !== null && idbRootMatch !== undefined) return idbRootMatch;
+  if (isExcluded) {
+    return {
+      status: "do_not_track",
+      categoryId: null,
+      category: null,
+      isTracked: false,
+      isDoNotTrack: true,
+      isNotTrackedYet: false,
+      isFinal: !!isFinal
+    };
+  }
 
-  return null;
+  const finalCatId = (idbMatch !== null && idbMatch !== undefined)
+    ? idbMatch
+    : ((bundledMatch !== null && bundledMatch !== undefined)
+        ? bundledMatch
+        : (idbRootMatch !== null && idbRootMatch !== undefined ? idbRootMatch : null));
+
+  if (finalCatId !== null && finalCatId !== undefined && finalCatId > 0) {
+    return {
+      status: "tracked",
+      categoryId: finalCatId,
+      category: CATEGORIES[finalCatId] || null,
+      isTracked: true,
+      isDoNotTrack: false,
+      isNotTrackedYet: false,
+      isFinal: !!isFinal
+    };
+  }
+
+  return {
+    status: "not_tracked_yet",
+    categoryId: null,
+    category: null,
+    isTracked: false,
+    isDoNotTrack: false,
+    isNotTrackedYet: true,
+    isFinal: !!isFinal
+  };
+}
+
+async function classifyUrlAsync(hostname, pathname) {
+  const info = await getDomainStatusAsync(hostname, pathname);
+  return info.categoryId;
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -568,12 +877,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           "recentRankings",
           "idleOpacity",
           "bitcointalkDarkTheme",
+          "stripToggleShortcut",
           "activeTab",
           "hudDisplayMode",
           "totalTrackedVisitors",
           "trendMode",
           "trendRange",
-          "visitRange"
+          "visitRange",
+          "isUpgradeAvailable",
+          "latestVersion"
         ]);
 
         if (!data.domainCount) {
@@ -590,13 +902,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
 
         const cleanHost = (msg.hostname || "").toLowerCase().replace(/^www\./, "");
-        const categoryId = await classifyUrlAsync(msg.hostname, msg.pathname);
-        const category = categoryId ? CATEGORIES[categoryId] : null;
+        const domainInfo = await getDomainStatusAsync(msg.hostname, msg.pathname);
+        const categoryId = domainInfo.categoryId;
+        const category = domainInfo.category;
         const recentRankings = data.recentRankings || {};
         const cachedRanking = recentRankings[cleanHost] || null;
 
+        const statsId = await generateDerivedId(data.ere_uuid, "erstats");
+        const registerId = await generateDerivedId(data.ere_uuid, "erreg");
+        const statsUrl = `https://elon.report/stats/?id=${encodeURIComponent(statsId)}`;
+        const registerUrl = `https://elon.report/register/?ref=${encodeURIComponent(registerId)}`;
+
         sendResponse({
           uuid: data.ere_uuid,
+          statsId,
+          statsUrl,
+          registerUrl,
           isUuidSaved: !!data.ere_uuid_saved,
           isPaused: !!data.isPaused,
           isModalOpen: false,
@@ -609,17 +930,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           hudPosition: data.hudPosition || { x: null, y: null },
           idleOpacity: data.idleOpacity !== undefined ? data.idleOpacity : 100,
           bitcointalkDarkTheme: !!data.bitcointalkDarkTheme,
+          stripToggleShortcut: data.stripToggleShortcut || "Alt+E",
           privacyHistory: volatilePrivacyLog.filter(item => Date.now() - item.time < 60 * 60 * 1000),
           category,
           categoryId,
+          domainStatus: domainInfo.status,
+          isDoNotTrack: domainInfo.isDoNotTrack,
+          isNotTrackedYet: domainInfo.isNotTrackedYet,
+          isFinal: domainInfo.isFinal,
           ranking: cachedRanking || { rank: 1, unique_visitors_24h: 1, total_category_domains_24h: 1, total_category_urls_24h: 1 },
           personalStats: data.personalStats,
           pillarFilters: data.pillarFilters,
           lastSyncTime: data.lastSyncTime || null,
-          totalDomains: data.domainCount || 1377451,
+          totalDomains: data.domainCount || 421,
           categories: CATEGORIES,
           levelThresholds: data.levelThresholds || { level_2: 10, level_3: 100, level_4: 1000 },
-          version: chrome.runtime?.getManifest?.()?.version || "1.2.11"
+          isUpgradeAvailable: data.latestVersion ? isMajorOrMinorUpgrade(data.latestVersion, chrome.runtime?.getManifest?.()?.version || "1.2.36") : false,
+          latestVersion: data.latestVersion || null,
+          version: chrome.runtime?.getManifest?.()?.version || "1.2.36"
+        });
+        break;
+      }
+
+      case "GET_DERIVED_ID": {
+        const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
+        const prefix = (msg.prefix || "erstats").trim();
+        const derivedId = await generateDerivedId(ere_uuid, prefix);
+        sendResponse({
+          ok: true,
+          prefix,
+          derivedId,
+          statsUrl: `https://elon.report/stats/?id=${encodeURIComponent(derivedId)}`
         });
         break;
       }
@@ -644,8 +985,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         let hudPosition = { x: null, y: null };
 
         try {
-          const statsUrl = `${TRACKING_API_URL.replace('/track', '/stats')}?uuid=${encodeURIComponent(newUuid)}`;
-          const res = await fetch(statsUrl);
+          const statsFetchUrl = `${TRACKING_API_URL.replace('/track', '/stats')}?uuid=${encodeURIComponent(newUuid)}`;
+          const res = await fetch(statsFetchUrl);
           if (res.ok) {
             const remote = await res.json();
             if (remote && (remote.exists || remote.total_visits !== undefined)) {
@@ -684,13 +1025,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         broadcastMessage({ type: "IDLE_OPACITY_CHANGED", opacity: idleOpacity });
         broadcastMessage({ type: "HUD_POS_CHANGED", x: hudPosition.x, y: hudPosition.y });
 
-        fetch("https://elon.report/wp-json/ere/v1/settings", {
+        fetch(SETTINGS_API_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ uuid: newUuid, settings: { bitcointalkDarkTheme: bttDark, idleOpacity: idleOpacity, hudPosition: hudPosition } })
         }).catch(() => {});
 
-        sendResponse({ ok: true, uuid: newUuid, stats, bitcointalkDarkTheme: bttDark, idleOpacity, hudPosition });
+        const restoredStatsId = await generateDerivedId(newUuid, "erstats");
+        const restoredRegisterId = await generateDerivedId(newUuid, "erreg");
+        const restoredStatsUrl = `https://elon.report/stats/?id=${encodeURIComponent(restoredStatsId)}`;
+        const restoredRegisterUrl = `https://elon.report/register/?ref=${encodeURIComponent(restoredRegisterId)}`;
+
+        sendResponse({
+          ok: true,
+          uuid: newUuid,
+          stats,
+          bitcointalkDarkTheme: bttDark,
+          idleOpacity,
+          hudPosition,
+          statsId: restoredStatsId,
+          statsUrl: restoredStatsUrl,
+          registerUrl: restoredRegisterUrl
+        });
         break;
       }
 
@@ -724,17 +1080,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       }
 
+      case "OPEN_SETTINGS_PAGE": {
+        chrome.runtime.openOptionsPage();
+        sendResponse({ ok: true });
+        break;
+      }
+
       case "TOGGLE_PAUSE": {
         const { isPaused } = await chrome.storage.local.get("isPaused");
         const nextState = !isPaused;
         await chrome.storage.local.set({ isPaused: nextState });
 
-        const tabs = await chrome.tabs.query({});
-        for (const t of tabs) {
-          if (t.id) {
-            chrome.tabs.sendMessage(t.id, { type: "PAUSE_STATE_CHANGED", isPaused: nextState }).catch(() => {});
-          }
-        }
+        broadcastMessage({ type: "PAUSE_STATE_CHANGED", isPaused: nextState });
         sendResponse({ isPaused: nextState });
         break;
       }
@@ -745,7 +1102,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         broadcastMessage({ type: "HUD_POS_CHANGED", x: hudPos.x, y: hudPos.y });
         const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
         if (ere_uuid) {
-          fetch("https://elon.report/wp-json/ere/v1/settings", {
+          fetch(SETTINGS_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ uuid: ere_uuid, settings: { hudPosition: hudPos } })
@@ -787,17 +1144,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             rankData = rankingsMap[cleanDomain];
           }
 
+          const domainInfo = await getDomainStatusAsync(cleanDomain);
+
           // If the domain is at the top of the list, edit it. Otherwise, add a new record.
           if (volatilePrivacyLog.length > 0 && volatilePrivacyLog[0].domain === cleanDomain) {
             volatilePrivacyLog[0].time = now;
             volatilePrivacyLog[0].isTracked = true;
             volatilePrivacyLog[0].categoryId = catId;
+            volatilePrivacyLog[0].status = "tracked";
+            volatilePrivacyLog[0].isDoNotTrack = false;
+            volatilePrivacyLog[0].isNotTrackedYet = false;
+            volatilePrivacyLog[0].isFinal = domainInfo.isFinal;
           } else {
             volatilePrivacyLog.unshift({
               domain: cleanDomain,
               time: now,
               isTracked: true,
-              categoryId: catId
+              categoryId: catId,
+              status: "tracked",
+              isDoNotTrack: false,
+              isNotTrackedYet: false,
+              isFinal: domainInfo.isFinal
             });
           }
           const pruneCutoff = now - (60 * 60 * 1000);
@@ -805,15 +1172,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             volatilePrivacyLog.pop();
           }
 
-          // Local merit points gate (merit points increment once per 24h per domain)
+          // Local merit points & visit gate (strictly increments once per 24h per domain)
           if (!isWithin24h) {
             stats.visitedSites[cleanDomain] = now;
             stats.pillarCounts[catId] = (stats.pillarCounts[catId] || 0) + 1;
             stats.meritPoints = (stats.meritPoints || 0) + 1;
+            stats.totalPagesTracked = (stats.totalPagesTracked || 0) + 1;
           }
-          stats.totalPagesTracked = (stats.totalPagesTracked || 0) + 1;
 
           let updatedGlobalTotal = null;
+          let visitId = null;
 
           // Always send telemetry to server on every visit/refresh (UUID, domain, category_id ONLY)
           try {
@@ -829,6 +1197,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (res.ok) {
               const remote = await res.json();
               if (remote && remote.success) {
+                visitId = remote.visit_id || null;
                 stats.totalPagesTracked = remote.total_visits || stats.totalPagesTracked;
                 stats.meritPoints = remote.merit_points !== undefined ? remote.merit_points : stats.meritPoints;
                 if (remote.pillar_counts) {
@@ -839,7 +1208,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
                 rankData = {
                   rank: remote.rank || 1,
+                  total_pillar_domains: remote.total_pillar_domains || remote.total_category_domains_24h || 1,
                   unique_visitors_24h: remote.unique_visitors_24h || 1,
+                  domain_total_visits: remote.domain_total_visits || 1,
+                  domain_unique_visitors: remote.domain_unique_visitors || remote.unique_visitors_24h || 1,
                   total_category_domains_24h: remote.total_category_domains_24h || remote.total_category_urls_24h || 1,
                   total_category_urls_24h: remote.total_category_domains_24h || remote.total_category_urls_24h || 1
                 };
@@ -860,6 +1232,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
           sendResponse({
             tracked: true,
+            visitId,
             stats,
             ranking: rankData,
             levelThresholds: thresholds,
@@ -871,29 +1244,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       }
 
-      case "LOG_UNTRACKED_DOMAIN": {
-        const cleanHost = (msg.hostname || "").toLowerCase().replace(/^www\./, "");
-        if (cleanHost) {
-          const now = Date.now();
-          // If the domain is at the top of the list, edit it. Otherwise, add a new record.
-          if (volatilePrivacyLog.length > 0 && volatilePrivacyLog[0].domain === cleanHost) {
-            volatilePrivacyLog[0].time = now;
-            volatilePrivacyLog[0].isTracked = false;
-            volatilePrivacyLog[0].categoryId = 0;
-          } else {
-            volatilePrivacyLog.unshift({
-              domain: cleanHost,
-              time: now,
-              isTracked: false,
-              categoryId: 0
-            });
+      case "LOG_DWELL_TIME": {
+        const visitId = parseInt(msg.visitId || 0, 10);
+        const dwellSeconds = Math.max(0, Math.min(86400, Math.round(msg.dwellSeconds || 0)));
+        if (visitId > 0) {
+          const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
+          if (ere_uuid) {
+            fetch(DWELL_API_URL, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              keepalive: true,
+              body: JSON.stringify({
+                visit_id: visitId,
+                uuid: ere_uuid,
+                dwell_seconds: dwellSeconds
+              })
+            }).catch(() => {});
           }
         }
-        const pruneCutoff = Date.now() - (60 * 60 * 1000);
-        while (volatilePrivacyLog.length > 250 || (volatilePrivacyLog.length > 0 && volatilePrivacyLog[volatilePrivacyLog.length - 1].time < pruneCutoff)) {
-          volatilePrivacyLog.pop();
-        }
         sendResponse({ ok: true });
+        break;
+      }
+
+      case "LOG_UNTRACKED_DOMAIN": {
+        // Recognized-Domains-Only mode: never record unrecognized domains locally or remotely.
+        sendResponse({ ok: true, ignored: true });
         break;
       }
 
@@ -913,7 +1288,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         broadcastMessage({ type: "IDLE_OPACITY_CHANGED", opacity: op });
         const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
         if (ere_uuid) {
-          fetch("https://elon.report/wp-json/ere/v1/settings", {
+          fetch(SETTINGS_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ uuid: ere_uuid, settings: { idleOpacity: op } })
@@ -929,13 +1304,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         broadcastMessage({ type: "BTT_DARK_THEME_CHANGED", enabled });
         const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
         if (ere_uuid) {
-          fetch("https://elon.report/wp-json/ere/v1/settings", {
+          fetch(SETTINGS_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ uuid: ere_uuid, settings: { bitcointalkDarkTheme: enabled } })
           }).catch(() => {});
         }
         sendResponse({ ok: true, enabled });
+        break;
+      }
+
+      case "SAVE_SHORTCUT": {
+        const shortcut = (msg.shortcut || "Alt+E").trim() || "Alt+E";
+        await chrome.storage.local.set({ stripToggleShortcut: shortcut });
+        broadcastMessage({ type: "SHORTCUT_CHANGED", shortcut });
+        sendResponse({ ok: true, shortcut });
         break;
       }
 
@@ -956,7 +1339,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         broadcastMessage({ type: "BTT_DARK_THEME_CHANGED", enabled: false });
         const { ere_uuid } = await chrome.storage.local.get("ere_uuid");
         if (ere_uuid) {
-          fetch("https://elon.report/wp-json/ere/v1/settings", {
+          fetch(SETTINGS_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -972,7 +1355,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "GET_STATS_LIVE": {
         const { ere_uuid, personalStats } = await chrome.storage.local.get(["ere_uuid", "personalStats"]);
         try {
-          const res = await fetch(`https://elon.report/wp-json/ere/v1/stats?uuid=${encodeURIComponent(ere_uuid)}`);
+          const res = await fetch(`${STATS_API_URL}?uuid=${encodeURIComponent(ere_uuid)}`);
           if (res.ok) {
             const data = await res.json();
             if (data.exists) {
@@ -998,26 +1381,53 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const cleanHost = (domain || "").toLowerCase().replace(/^www\./, "");
 
         try {
-          fetch(SUBMIT_DOMAIN_API_URL, {
+          const res = await fetch(SUBMIT_DOMAIN_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               domain: cleanHost,
+              pillar_id: catId,
               category_id: catId,
               uuid: ere_uuid,
-              is_report: !!is_report
+              is_report: !!is_report,
+              note: is_report ? "Recategorization report via ERE" : "Submitted via ERE extension"
             })
-          }).catch(() => {});
-        } catch (e) {}
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && (!data || data.ok !== false)) {
+            sendResponse({
+              success: true,
+              pending: true,
+              domain: cleanHost,
+              categoryId: catId,
+              isReport: !!is_report,
+              message: data?.message || (is_report ? "Report submitted for review." : "Domain submitted for review."),
+              category: CATEGORIES[catId] || { id: 0, name: "Exclude / Not Relevant", short: "Excluded" }
+            });
+          } else {
+            sendResponse({
+              success: false,
+              error: data?.error || data?.message || (data?.code === 'domain_finalized' ? 'This domain classification is final and cannot be modified.' : `Submission failed (${res.status})`),
+              domain: cleanHost,
+              categoryId: catId,
+              isReport: !!is_report
+            });
+          }
+        } catch (e) {
+          sendResponse({
+            success: false,
+            error: e.message,
+            domain: cleanHost,
+            categoryId: catId,
+            isReport: !!is_report
+          });
+        }
+        break;
+      }
 
-        sendResponse({
-          success: true,
-          pending: true,
-          domain: cleanHost,
-          categoryId: catId,
-          isReport: !!is_report,
-          category: CATEGORIES[catId] || { id: 0, name: "Exclude / Not Relevant", short: "Excluded" }
-        });
+      case "CHECK_EXTENSION_VERSION": {
+        const res = await checkExtensionVersion(null, !!msg.force);
+        sendResponse(res || { isUpgradeAvailable: false });
         break;
       }
 
