@@ -2,7 +2,7 @@
   if (window.__ERE_INITIALIZED__) return;
   window.__ERE_INITIALIZED__ = true;
 
-  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.37";
   const HUD_LOADING_HTML = `<svg class="ere-hud-spinner" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" stroke="rgba(201, 162, 39, 0.25)" stroke-width="2.2" /><path d="M14 8a6 6 0 0 0-6-6" stroke="#c9a227" stroke-width="2.2" stroke-linecap="round" /></svg>`;
 
   function isMajorOrMinorUpgrade(latestVer, currentVer) {

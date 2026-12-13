@@ -29,7 +29,7 @@
     privacyHistory: [],
     isUpgradeAvailable: false,
     latestVersion: null,
-    version: chrome.runtime?.getManifest?.()?.version || "1.2.36"
+    version: chrome.runtime?.getManifest?.()?.version || "1.2.37"
   };
 
   const $ = (id) => document.getElementById(id);
@@ -191,8 +191,8 @@
 
   async function loadState() {
     try {
-      const res = await chrome.runtime.sendMessage({ type: "GET_INIT_STATE", hostname: "", pathname: "" });
-      if (res) {
+      const res = await chrome.runtime.sendMessage({ type: "GET_INITIAL_STATE", hostname: "", pathname: "" });
+      if (res && !res.error) {
         state = { ...state, ...res };
         render();
       }

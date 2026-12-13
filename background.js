@@ -85,7 +85,7 @@ chrome.storage.local.get(["totalTrackedVisitors", "latestVersion"], (res) => {
       cachedGlobalTotal = val;
     }
   }
-  const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+  const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
   const isUpgrade = res && res.latestVersion ? isMajorOrMinorUpgrade(res.latestVersion, currentVersion) : false;
   chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
   updateExtensionBadge(isUpgrade, res?.latestVersion);
@@ -447,7 +447,7 @@ function updateExtensionBadge(isUpgradeAvailable, latest) {
           chrome.action.setBadgeTextColor({ color: "#000000" });
         }
       } else {
-        const ver = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+        const ver = chrome.runtime?.getManifest?.()?.version || "1.2.37";
         chrome.action.setTitle({ title: `The Elon Report Extension v${ver}` });
         chrome.action.setBadgeText({ text: "" });
       }
@@ -462,7 +462,7 @@ async function checkExtensionVersion(reportedVer = null, force = false) {
     if (!latest) {
       const storage = await chrome.storage.local.get(["lastVersionCheckTime", "latestVersion"]);
       const now = Date.now();
-      const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+      const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
       if (!force && storage.lastVersionCheckTime && (now - storage.lastVersionCheckTime < 15 * 60 * 1000) && storage.latestVersion) {
         const isUpgrade = isMajorOrMinorUpgrade(storage.latestVersion, currentVersion);
         await chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
@@ -499,7 +499,7 @@ async function checkExtensionVersion(reportedVer = null, force = false) {
 
     if (!latest) return null;
 
-    const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.36";
+    const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
     const isUpgradeAvailable = isMajorOrMinorUpgrade(latest, currentVersion);
 
     await chrome.storage.local.set({
@@ -888,7 +888,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           "latestVersion"
         ]);
 
-        if (!data.domainCount) {
+        if (!data.ere_uuid) {
+          data.ere_uuid = generateUUID();
+          await chrome.storage.local.set({ ere_uuid: data.ere_uuid });
+        }
+
+        if (!data.domainCount || !data.lastSyncTime) {
           syncDomains().catch(() => {});
         }
 
@@ -945,9 +950,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           totalDomains: data.domainCount || 421,
           categories: CATEGORIES,
           levelThresholds: data.levelThresholds || { level_2: 10, level_3: 100, level_4: 1000 },
-          isUpgradeAvailable: data.latestVersion ? isMajorOrMinorUpgrade(data.latestVersion, chrome.runtime?.getManifest?.()?.version || "1.2.36") : false,
+          isUpgradeAvailable: data.latestVersion ? isMajorOrMinorUpgrade(data.latestVersion, chrome.runtime?.getManifest?.()?.version || "1.2.37") : false,
           latestVersion: data.latestVersion || null,
-          version: chrome.runtime?.getManifest?.()?.version || "1.2.36"
+          version: chrome.runtime?.getManifest?.()?.version || "1.2.37"
         });
         break;
       }
