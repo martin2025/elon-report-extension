@@ -21,7 +21,7 @@
     bitcointalkDarkTheme: false,
     stripToggleShortcut: "Alt+E",
     isRecordingShortcut: false,
-    totalDomains: 421,
+    totalDomains: 422,
     lastSyncTime: null,
     personalStats: { totalPagesTracked: 0, meritPoints: 0, pillarCounts: {} },
     levelThresholds: { level_2: 10, level_3: 100, level_4: 1000 },
@@ -29,7 +29,7 @@
     privacyHistory: [],
     isUpgradeAvailable: false,
     latestVersion: null,
-    version: chrome.runtime?.getManifest?.()?.version || "1.2.37"
+    version: chrome.runtime?.getManifest?.()?.version || "1.3.0"
   };
 
   const $ = (id) => document.getElementById(id);
@@ -271,13 +271,13 @@
     await chrome.runtime.sendMessage({ type: "CONFIRM_UUID_SAVED" });
     state.isUuidSaved = true;
     render();
-    showToast("UUID backup confirmed");
+    showToast("Private Backup Key confirmed");
   });
 
   $("btn-copy-uuid").addEventListener("click", () => {
     if (!state.uuid) return;
     navigator.clipboard.writeText(state.uuid);
-    showToast("Master UUID copied");
+    showToast("Private Backup Key copied");
   });
 
   $("btn-copy-stats-id").addEventListener("click", () => {
@@ -309,12 +309,12 @@
     if (!val.startsWith("ere_") || val.length < 15) {
       fb.hidden = false;
       fb.style.color = "#ef4444";
-      fb.textContent = "Please enter a valid ERE UUID starting with ere_";
+      fb.textContent = "Please enter a valid Private Backup Key starting with ere_";
       return;
     }
     fb.hidden = false;
     fb.style.color = "#94a3b8";
-    fb.textContent = "Restoring identity...";
+    fb.textContent = "Restoring Private Backup Key...";
     try {
       const res = await chrome.runtime.sendMessage({ type: "RESTORE_UUID", uuid: val });
       if (res && res.ok) {
@@ -329,40 +329,55 @@
         $("input-restore-uuid").value = "";
         fb.hidden = true;
         render();
-        showToast("Identity restored!");
+        showToast("Private Backup Key restored!");
       }
     } catch (_) {
       fb.style.color = "#ef4444";
-      fb.textContent = "Could not restore UUID.";
+      fb.textContent = "Could not restore Private Backup Key.";
     }
   });
 
-  $("btn-force-sync").addEventListener("click", () => {
+  $("btn-force-sync").addEventListener("click", async () => {
     const btn = $("btn-force-sync");
     btn.disabled = true;
     btn.textContent = "Syncing...";
-    chrome.runtime.sendMessage({ type: "FORCE_SYNC" });
-    setTimeout(() => {
-      if (btn.disabled) {
-        btn.disabled = false;
-        btn.textContent = "Sync Now";
-        loadState();
-      }
-    }, 4000);
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "FORCE_SYNC" });
+      if (res && res.totalDomains) state.totalDomains = res.totalDomains;
+      if (res && res.lastSync) state.lastSyncTime = res.lastSync;
+      btn.disabled = false;
+      btn.textContent = "Sync Now";
+      render();
+      showToast(res && res.status !== "fallback" ? "Registry synchronized" : "Sync completed");
+    } catch (_) {
+      btn.disabled = false;
+      btn.textContent = "Sync Now";
+      showToast("Sync failed");
+    }
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || !msg.type) return;
-    if (msg.type === "SYNC_STATUS_UPDATE") {
+    if (msg.type === "DOMAINS_SYNC_COMPLETED") {
       const btn = $("btn-force-sync");
-      if (msg.status === "complete" || msg.status === "error") {
+      if (btn) {
         btn.disabled = false;
         btn.textContent = "Sync Now";
-        if (msg.totalDomains) state.totalDomains = msg.totalDomains;
-        if (msg.lastSyncTime) state.lastSyncTime = msg.lastSyncTime;
-        render();
-        showToast(msg.status === "complete" ? "Registry synchronized" : "Sync failed");
       }
+      if (msg.totalDomains) state.totalDomains = msg.totalDomains;
+      if (msg.lastSync) state.lastSyncTime = msg.lastSync;
+      render();
+    } else if (msg.type === "SYNC_FAILED") {
+      const btn = $("btn-force-sync");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Sync Now";
+      }
+      showToast("Sync failed");
+    } else if (msg.type === "UPGRADE_STATUS_UPDATED") {
+      state.isUpgradeAvailable = !!msg.isUpgradeAvailable;
+      if (msg.latestVersion) state.latestVersion = msg.latestVersion;
+      render();
     } else if (msg.type === "PAUSE_STATE_CHANGED") {
       state.isPaused = !!msg.isPaused;
       render();

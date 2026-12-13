@@ -15,7 +15,7 @@
         <div>
           <div class="opt-brand-row">
             <h1>THE ELON REPORT</h1>
-            <span class="opt-ver" id="opt-version">v1.2.36</span>
+            <span class="opt-ver" id="opt-version">v1.3.0</span>
           </div>
           <div class="opt-sub">Extension Settings &amp; Identity</div>
         </div>
@@ -32,18 +32,18 @@
   </header>
 
   <main class="opt-container opt-main">
-    <!-- Action Required UUID Reminder (shown only until user confirms saved) -->
+    <!-- Action Required Backup Key Reminder (shown only until user confirms saved) -->
     <section class="opt-banner" id="uuid-alert-banner" hidden>
       <div class="opt-banner-body">
         <div class="opt-banner-title">
-          <span>⚠️ Save Your Private Identity Key (UUID)</span>
+          <span>⚠️ Save Your Private Backup Key / UUID</span>
           <span class="opt-badge opt-badge-gold">Action Required</span>
         </div>
         <p>
-          Your ERE UUID is stored only in this browser until you back it up or link your forum account. Copy it below and keep it somewhere safe so you never lose your progress.
+          Your Private Backup Key is stored only in this browser until you back it up or link with the community. Copy it below and keep it somewhere safe so you never lose your progress.
         </p>
       </div>
-      <button type="button" class="opt-btn-gold" id="btn-confirm-uuid">✓ I Have Saved My UUID</button>
+      <button type="button" class="opt-btn-gold" id="btn-confirm-uuid">✓ I Have Saved My Key</button>
     </section>
 
     <div class="opt-grid">
@@ -91,7 +91,7 @@
 
           <!-- Inline Restore Form -->
           <form class="opt-restore-box" id="form-restore-uuid" hidden>
-            <label for="input-restore-uuid">Paste a previously saved ERE UUID (<code>ere_...</code>)</label>
+            <label for="input-restore-uuid">Paste a previously saved Private Backup Key (<code>ere_...</code>)</label>
             <div class="opt-restore-row">
               <input type="text" id="input-restore-uuid" class="opt-input" placeholder="ere_xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx" required>
               <button type="submit" class="opt-btn-gold">Restore</button>
@@ -102,7 +102,7 @@
 
           <div class="opt-key-block">
             <div class="opt-key-label">
-              <span>Master UUID (Private Backup Key)</span>
+              <span>Private Backup Key</span>
               <span class="opt-hint">Never share publicly</span>
             </div>
             <div class="opt-key-box">
@@ -113,7 +113,7 @@
 
           <div class="opt-key-block">
             <div class="opt-key-label">
-              <span style="color:#34d399;">Public Stats ID (One-Way Hash)</span>
+              <span style="color:#34d399;">Public Stats ID</span>
               <span class="opt-hint">Safe to share</span>
             </div>
             <div class="opt-key-box opt-key-box-green">

@@ -85,7 +85,7 @@ chrome.storage.local.get(["totalTrackedVisitors", "latestVersion"], (res) => {
       cachedGlobalTotal = val;
     }
   }
-  const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
+  const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.3.0";
   const isUpgrade = res && res.latestVersion ? isMajorOrMinorUpgrade(res.latestVersion, currentVersion) : false;
   chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
   updateExtensionBadge(isUpgrade, res?.latestVersion);
@@ -213,14 +213,14 @@ chrome.runtime.onInstalled.addListener(async () => {
       const metaRes = await fetch(chrome.runtime.getURL("data/meta.json"));
       if (metaRes.ok) {
         const meta = await metaRes.json();
-        updates.domainCount = meta.count || 421;
+        updates.domainCount = meta.count || 422;
         updates.lastSyncTime = meta.updated_at ? meta.updated_at * 1000 : Date.now();
         if (meta.level_thresholds) {
           updates.levelThresholds = meta.level_thresholds;
         }
       }
     } catch (e) {
-      updates.domainCount = 421;
+      updates.domainCount = 422;
       updates.lastSyncTime = Date.now();
     }
   }
@@ -253,6 +253,24 @@ if (chrome.commands && chrome.commands.onCommand) {
   });
 }
 
+async function openSettingsTab() {
+  const optUrl = chrome.runtime.getURL("options.html");
+  try {
+    const existing = await chrome.tabs.query({ url: optUrl });
+    if (existing && existing.length > 0) {
+      const targetTab = existing[0];
+      await chrome.tabs.update(targetTab.id, { active: true });
+      if (targetTab.windowId) {
+        await chrome.windows.update(targetTab.windowId, { focused: true }).catch(() => {});
+      }
+      return;
+    }
+    await chrome.tabs.create({ url: optUrl });
+  } catch (e) {
+    chrome.runtime.openOptionsPage();
+  }
+}
+
 chrome.contextMenus.onClicked.addListener(async (info) => {
   if (info.menuItemId === "ere-toggle-pause") {
     const { isPaused } = await chrome.storage.local.get("isPaused");
@@ -260,7 +278,7 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
     await chrome.storage.local.set({ isPaused: next });
     broadcastMessage({ type: "PAUSE_STATE_CHANGED", isPaused: next });
   } else if (info.menuItemId === "ere-open-settings") {
-    chrome.runtime.openOptionsPage();
+    await openSettingsTab();
   }
 });
 
@@ -447,7 +465,7 @@ function updateExtensionBadge(isUpgradeAvailable, latest) {
           chrome.action.setBadgeTextColor({ color: "#000000" });
         }
       } else {
-        const ver = chrome.runtime?.getManifest?.()?.version || "1.2.37";
+        const ver = chrome.runtime?.getManifest?.()?.version || "1.3.0";
         chrome.action.setTitle({ title: `The Elon Report Extension v${ver}` });
         chrome.action.setBadgeText({ text: "" });
       }
@@ -462,7 +480,7 @@ async function checkExtensionVersion(reportedVer = null, force = false) {
     if (!latest) {
       const storage = await chrome.storage.local.get(["lastVersionCheckTime", "latestVersion"]);
       const now = Date.now();
-      const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
+      const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.3.0";
       if (!force && storage.lastVersionCheckTime && (now - storage.lastVersionCheckTime < 15 * 60 * 1000) && storage.latestVersion) {
         const isUpgrade = isMajorOrMinorUpgrade(storage.latestVersion, currentVersion);
         await chrome.storage.local.set({ isUpgradeAvailable: isUpgrade });
@@ -499,7 +517,7 @@ async function checkExtensionVersion(reportedVer = null, force = false) {
 
     if (!latest) return null;
 
-    const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.2.37";
+    const currentVersion = chrome.runtime?.getManifest?.()?.version || "1.3.0";
     const isUpgradeAvailable = isMajorOrMinorUpgrade(latest, currentVersion);
 
     await chrome.storage.local.set({
@@ -563,7 +581,7 @@ async function syncDomains(force = false) {
 
     if (res.status === 304) {
       await chrome.storage.local.set({ lastSyncTime: now });
-      const currentCount = storage.domainCount || 421;
+      const currentCount = storage.domainCount || 422;
       const reportedVer = res.headers.get("X-ERE-Latest-Version") || null;
       checkExtensionVersion(reportedVer, force).catch(() => {});
       broadcastMessage({ type: "DOMAINS_SYNC_COMPLETED", totalDomains: currentCount, lastSync: now, newCount: 0, removedCount: 0 });
@@ -577,7 +595,7 @@ async function syncDomains(force = false) {
       const removedDomains = Array.isArray(data.removed) ? data.removed : [];
       const newCount = Object.keys(newDomains).length;
       const removedCount = removedDomains.length;
-      const totalCount = data.count || ((storage.domainCount || 421) + newCount - removedCount);
+      const totalCount = data.count || ((storage.domainCount || 422) + newCount - removedCount);
       const reportedVer = data.latest_extension_version || res.headers.get("X-ERE-Latest-Version") || null;
       checkExtensionVersion(reportedVer, force).catch(() => {});
 
@@ -609,7 +627,7 @@ async function syncDomains(force = false) {
   isSyncInProgress = false;
   checkExtensionVersion(null, force).catch(() => {});
   const storage = await chrome.storage.local.get(["domainCount", "lastSyncTime"]);
-  const currentCount = storage.domainCount || 421;
+  const currentCount = storage.domainCount || 422;
   broadcastMessage({ type: "DOMAINS_SYNC_COMPLETED", totalDomains: currentCount, lastSync: storage.lastSyncTime || null, newCount: 0, removedCount: 0 });
   return { status: "fallback", lastSync: storage.lastSyncTime || null, totalDomains: currentCount, newCount: 0, removedCount: 0 };
 }
@@ -947,12 +965,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           personalStats: data.personalStats,
           pillarFilters: data.pillarFilters,
           lastSyncTime: data.lastSyncTime || null,
-          totalDomains: data.domainCount || 421,
+          totalDomains: data.domainCount || 422,
           categories: CATEGORIES,
           levelThresholds: data.levelThresholds || { level_2: 10, level_3: 100, level_4: 1000 },
-          isUpgradeAvailable: data.latestVersion ? isMajorOrMinorUpgrade(data.latestVersion, chrome.runtime?.getManifest?.()?.version || "1.2.37") : false,
+          isUpgradeAvailable: data.latestVersion ? isMajorOrMinorUpgrade(data.latestVersion, chrome.runtime?.getManifest?.()?.version || "1.3.0") : false,
           latestVersion: data.latestVersion || null,
-          version: chrome.runtime?.getManifest?.()?.version || "1.2.37"
+          version: chrome.runtime?.getManifest?.()?.version || "1.3.0"
         });
         break;
       }
@@ -1086,7 +1104,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case "OPEN_SETTINGS_PAGE": {
-        chrome.runtime.openOptionsPage();
+        await openSettingsTab();
         sendResponse({ ok: true });
         break;
       }
@@ -1437,8 +1455,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case "FORCE_SYNC": {
-        syncDomains(true);
-        sendResponse({ ok: true, status: "started" });
+        const result = await syncDomains(true);
+        sendResponse({ ok: true, ...(result || { status: "complete" }) });
         break;
       }
 

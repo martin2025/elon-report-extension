@@ -2,7 +2,7 @@
   if (window.__ERE_INITIALIZED__) return;
   window.__ERE_INITIALIZED__ = true;
 
-  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.37";
+  const ERE_VERSION = chrome.runtime?.getManifest?.()?.version || "1.3.0";
   const HUD_LOADING_HTML = `<svg class="ere-hud-spinner" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" stroke="rgba(201, 162, 39, 0.25)" stroke-width="2.2" /><path d="M14 8a6 6 0 0 0-6-6" stroke="#c9a227" stroke-width="2.2" stroke-linecap="round" /></svg>`;
 
   function isMajorOrMinorUpgrade(latestVer, currentVer) {
@@ -360,7 +360,7 @@
       <span class="ere-strip-domain" id="ere-strip-domain"></span>
       <span class="ere-strip-pillar" id="ere-strip-pillar"></span>
     </div>
-    <div class="ere-strip-center" id="ere-strip-center" title="Click for full stats (Toggle bar: Alt+E)">
+    <div class="ere-strip-center" id="ere-strip-center" title="Press Alt+E to hide or show this banner">
       <div class="ere-strip-metrics" id="ere-strip-metrics">
         <span class="ere-strip-metric" id="ere-strip-rank"></span>
         <span class="ere-strip-metric" id="ere-strip-uv"></span>
@@ -369,9 +369,6 @@
     </div>
     <div class="ere-strip-right">
       <button type="button" class="ere-strip-settings-link" id="ere-strip-settings" title="ERE Settings & Shortcut">Settings</button>
-      <a href="https://elon.report/mars" target="_blank" rel="noopener noreferrer" class="ere-strip-game-status" id="ere-strip-game" title="SOL 42: Nominal (Green)">
-        <span class="ere-strip-game-dot"></span>
-      </a>
     </div>
   `;
   root.appendChild(hud);
@@ -601,14 +598,15 @@
     if (window.location.href === lastHref) return;
     flushDwellTime();
     lastHref = window.location.href;
-    if (state.isPaused) return;
+    if (state.isPaused || !chrome.runtime?.id) return;
 
-    chrome.runtime.sendMessage({
-      type: "GET_INITIAL_STATE",
-      hostname: window.location.hostname,
-      pathname: window.location.pathname
-    }, (response) => {
-      if (response) {
+    try {
+      chrome.runtime.sendMessage({
+        type: "GET_INITIAL_STATE",
+        hostname: window.location.hostname,
+        pathname: window.location.pathname
+      }, (response) => {
+        if (chrome.runtime.lastError || !response) return;
         state.categoryId = response.categoryId;
         state.category = response.category;
         state.domainStatus = response.domainStatus || (response.categoryId ? "tracked" : "not_tracked_yet");
@@ -629,7 +627,7 @@
             hostname: window.location.hostname,
             domain: baseDomain
           }, (res) => {
-            if (res && res.tracked) {
+            if (!chrome.runtime.lastError && res && res.tracked) {
               if (res.visitId) startDwellTimer(res.visitId);
               state.personalStats = res.stats;
               if (res.ranking) state.ranking = res.ranking;
@@ -641,13 +639,18 @@
           });
         }
         updateHUD();
-      }
-    });
+      });
+    } catch (_) {}
   }
 
   function startLiveTicker() {
     if (liveTickerInterval) clearInterval(liveTickerInterval);
     const tick = () => {
+      if (!chrome.runtime?.id) {
+        clearInterval(liveTickerInterval);
+        liveTickerInterval = null;
+        return;
+      }
       if (state.isPaused) return;
       if (window.location.href !== lastHref) {
         handleUrlChange();
@@ -655,11 +658,13 @@
       if (document.hidden || !state.categoryId) return;
       const currentMode = state.hudDisplayMode || "total";
       if (currentMode === "total") {
-        chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
-          if (res && res.ok && res.totalVisitors !== undefined) {
-            setGlobalVisits(res.totalVisitors);
-          }
-        });
+        try {
+          chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
+            if (!chrome.runtime.lastError && res && res.ok && res.totalVisitors !== undefined) {
+              setGlobalVisits(res.totalVisitors);
+            }
+          });
+        } catch (_) {}
       }
     };
     tick();
@@ -744,9 +749,10 @@
     const baseDomain = getBaseDomain(window.location.hostname, window.location.pathname);
     const catName = state.category ? (state.category.short || state.category.short_name || state.category.name) : "";
 
+    const shortcutLbl = state.stripToggleShortcut || "Alt+E";
     if (domEl) domEl.textContent = baseDomain;
     if (pilEl) pilEl.textContent = state.categoryId ? `P${state.categoryId} • ${catName}` : "Untracked";
-    if (centerEl) centerEl.title = `Click for Stats • Toggle banner: ${state.stripToggleShortcut || "Alt+E"}`;
+    if (centerEl) centerEl.title = `Press ${shortcutLbl} to hide or show this banner`;
 
     if (!isRecognized) {
       if (rankEl) {
@@ -773,7 +779,7 @@
         uvEl.innerHTML = `&bull;&nbsp;<strong>${domTotal.toLocaleString()}</strong> total visitors (<strong>${domUnique.toLocaleString()}</strong> unique)`;
       }
       if (totalEl) {
-        totalEl.innerHTML = `&bull;&nbsp;<a href="${statsPageUrl}" target="_blank" rel="noopener noreferrer" class="ere-strip-settings-link" id="ere-strip-full-stats" style="color:#facc15;text-decoration:underline;padding:2px 4px;">Full statistics</a>`;
+        totalEl.innerHTML = `&bull;&nbsp;<a href="${statsPageUrl}" target="_blank" rel="noopener noreferrer" class="ere-strip-settings-link" id="ere-strip-full-stats" title="Click for full ${baseDomain} statistics" style="color:#facc15;text-decoration:underline;padding:2px 4px;">Full statistics</a>`;
       }
     }
 
@@ -814,17 +820,19 @@
   }
 
   function flushDwellTime() {
-    if (!state.currentVisitId || !state.categoryId) return;
+    if (!state.currentVisitId || !state.categoryId || !chrome.runtime?.id) return;
     if (state.dwellVisibleSince !== null) {
       state.dwellAccumMs += Math.max(0, Date.now() - state.dwellVisibleSince);
       state.dwellVisibleSince = document.visibilityState === "visible" ? Date.now() : null;
     }
     const secs = Math.round(state.dwellAccumMs / 1000);
-    chrome.runtime.sendMessage({
-      type: "LOG_DWELL_TIME",
-      visitId: state.currentVisitId,
-      dwellSeconds: secs
-    }).catch(() => {});
+    try {
+      chrome.runtime.sendMessage({
+        type: "LOG_DWELL_TIME",
+        visitId: state.currentVisitId,
+        dwellSeconds: secs
+      }).catch(() => {});
+    } catch (_) {}
   }
 
   document.addEventListener("visibilitychange", () => {
@@ -842,7 +850,7 @@
   });
 
   hud.addEventListener("click", (e) => {
-    if (e.target.closest("#ere-strip-logo") || e.target.closest("#ere-strip-game") || e.target.closest("#ere-strip-full-stats")) {
+    if (e.target.closest("#ere-strip-logo") || e.target.closest("#ere-strip-full-stats")) {
       return;
     }
     if (e.target.closest("#ere-strip-add-q")) {
@@ -851,9 +859,28 @@
       window.open(`https://elon.report/extension?suggest=${encodeURIComponent(baseDomain)}`, "_blank", "noopener,noreferrer");
       return;
     }
-    if (e.target.closest("#ere-strip-settings")) {
+    const settingsBtn = e.target.closest("#ere-strip-settings");
+    if (settingsBtn) {
       e.stopPropagation();
-      chrome.runtime.sendMessage({ type: "OPEN_SETTINGS_PAGE" }).catch(() => {});
+      if (settingsBtn.dataset.needsReload === "1") {
+        window.location.reload();
+        return;
+      }
+      const markStale = () => {
+        settingsBtn.dataset.needsReload = "1";
+        settingsBtn.textContent = "Reload tab";
+        settingsBtn.title = "ERE was updated — click to reload this tab";
+        settingsBtn.style.color = "#facc15";
+      };
+      try {
+        if (!chrome.runtime?.id) {
+          markStale();
+          return;
+        }
+        chrome.runtime.sendMessage({ type: "OPEN_SETTINGS_PAGE" }).catch(() => markStale());
+      } catch (_) {
+        markStale();
+      }
       return;
     }
   });
@@ -2323,9 +2350,7 @@
     if (area === "local") {
       if (changes.hudPosition && changes.hudPosition.newValue !== undefined) {
         state.hudPosition = changes.hudPosition.newValue;
-        if (!isDragging) {
-          applyPosition(state.hudPosition);
-        }
+        applyPosition(state.hudPosition);
       }
       if (changes.hudDisplayMode && changes.hudDisplayMode.newValue !== undefined) {
         state.hudDisplayMode = changes.hudDisplayMode.newValue;
@@ -2345,14 +2370,16 @@
   }, 5000);
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && !state.isPaused) {
+    if (!document.hidden && !state.isPaused && chrome.runtime?.id) {
       const currentMode = state.hudDisplayMode || "total";
       if (currentMode === "total") {
-        chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
-          if (res && res.ok && res.totalVisitors !== undefined) {
-            setGlobalVisits(res.totalVisitors);
-          }
-        });
+        try {
+          chrome.runtime.sendMessage({ type: "GET_GLOBAL_STATS" }, (res) => {
+            if (!chrome.runtime.lastError && res && res.ok && res.totalVisitors !== undefined) {
+              setGlobalVisits(res.totalVisitors);
+            }
+          });
+        } catch (_) {}
       }
     }
   });

@@ -102,14 +102,9 @@
   gap: 10px;
   min-width: 0;
   height: 100%;
-  cursor: pointer;
+  cursor: default;
   padding: 0 10px;
   border-radius: 4px;
-  transition: background 0.15s ease;
-}
-
-.ere-strip-center:hover {
-  background: rgba(250, 204, 21, 0.08);
 }
 
 .ere-strip-right {
@@ -119,6 +114,7 @@
   gap: 12px;
   min-width: 0;
   height: 100%;
+  padding-right: 14px;
 }
 
 .ere-strip-logo-link {
