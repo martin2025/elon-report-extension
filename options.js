@@ -11,28 +11,141 @@
     9: { id: 9, short: "Media / X", name: "Digital Town Square / Media" }
   };
 
+  const BANNER_HIDE_STEPS = [0, 1, 2, 5, 10, 15, 30, -1];
+  const BANNER_HIDE_LABELS = ["Hidden (0s)", "1s", "2s", "5s", "10s", "15s", "30s", "Never"];
+
+  function delayToStepIdx(delay) {
+    const n = Number(delay);
+    const idx = BANNER_HIDE_STEPS.indexOf(isNaN(n) ? -1 : n);
+    return idx >= 0 ? idx : BANNER_HIDE_STEPS.length - 1;
+  }
+
   let state = {
     uuid: "",
     statsId: "",
     statsUrl: "https://elon.report/stats/",
     registerUrl: "https://elon.report/register",
+    isCommunityLinked: false,
     isUuidSaved: true,
     isPaused: false,
     bitcointalkDarkTheme: false,
+    btcPriceDisplay: "off",
+    showSnow: true,
+    showLights: true,
     stripToggleShortcut: "Alt+E",
+    bannerAutoHideDelay: -1,
+    optionsSectionState: { minimized: [], hidden: [] },
     isRecordingShortcut: false,
-    totalDomains: 422,
+    totalDomains: 0,
     lastSyncTime: null,
+    timezone: "auto",
     personalStats: { totalPagesTracked: 0, meritPoints: 0, pillarCounts: {} },
     levelThresholds: { level_2: 10, level_3: 100, level_4: 1000 },
     categories: DEFAULT_CATEGORIES,
     privacyHistory: [],
     isUpgradeAvailable: false,
     latestVersion: null,
-    version: chrome.runtime?.getManifest?.()?.version || "1.3.0"
+    version: chrome.runtime?.getManifest?.()?.version || "1.5.0"
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function normalizeSectionState(raw) {
+    const minimized = Array.isArray(raw?.minimized) ? [...new Set(raw.minimized.filter((x) => typeof x === "string"))] : [];
+    const hidden = Array.isArray(raw?.hidden) ? [...new Set(raw.hidden.filter((x) => typeof x === "string"))] : [];
+    return { minimized, hidden };
+  }
+
+  function openConfirmDialog({ title, message, confirmLabel = "Confirm", isGold = false }) {
+    const dlg = $("confirm-dialog");
+    if (!dlg || typeof dlg.showModal !== "function") {
+      return Promise.resolve(window.confirm(`${title}\n\n${message}`));
+    }
+    $("confirm-dialog-title").textContent = title;
+    $("confirm-dialog-desc").textContent = message;
+    const okBtn = $("confirm-dialog-ok");
+    okBtn.textContent = confirmLabel;
+    okBtn.className = isGold ? "opt-btn-gold" : "opt-btn-danger";
+
+    return new Promise((resolve) => {
+      const onClose = () => {
+        dlg.removeEventListener("close", onClose);
+        const confirmed = dlg.returnValue === "confirm";
+        dlg.returnValue = "";
+        resolve(confirmed);
+      };
+      dlg.addEventListener("close", onClose);
+      dlg.showModal();
+    });
+  }
+
+  async function copyText(text, successMsg) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+    } catch (_) {
+      showToast("Could not copy to clipboard");
+    }
+  }
+
+  function renderSections() {
+    const secState = normalizeSectionState(state.optionsSectionState);
+    const minSet = new Set(secState.minimized);
+    const hideSet = new Set(secState.hidden);
+
+    let visibleCount = 0;
+    document.querySelectorAll(".opt-card[data-section-id]").forEach((card) => {
+      const id = card.dataset.sectionId;
+      const title = card.dataset.sectionTitle || "section";
+      const isHidden = hideSet.has(id);
+      const isMin = minSet.has(id);
+
+      card.hidden = isHidden;
+      card.classList.toggle("is-minimized", isMin);
+
+      const body = card.querySelector(".opt-card-body");
+      if (body) {
+        if (isMin) {
+          body.setAttribute("hidden", "until-found");
+        } else {
+          body.removeAttribute("hidden");
+        }
+      }
+
+      const minBtn = card.querySelector(".opt-sec-min");
+      if (minBtn) {
+        minBtn.setAttribute("aria-expanded", String(!isMin));
+        minBtn.setAttribute("aria-label", isMin ? `Restore ${title} section` : `Minimize ${title} section`);
+        minBtn.title = isMin ? "Restore section" : "Minimize section";
+      }
+
+      if (!isHidden) visibleCount += 1;
+    });
+
+    let visibleCols = 0;
+    document.querySelectorAll(".opt-col").forEach((col) => {
+      const hasVisible = Array.from(col.querySelectorAll(".opt-card[data-section-id]")).some((c) => !c.hidden);
+      col.hidden = !hasVisible;
+      if (hasVisible) visibleCols += 1;
+    });
+
+    const grid = $("opt-grid");
+    if (grid) {
+      grid.hidden = visibleCount === 0;
+      grid.classList.toggle("is-single-col", visibleCols === 1);
+    }
+
+    const emptyNotice = $("opt-all-hidden-notice");
+    if (emptyNotice) emptyNotice.hidden = visibleCount > 0;
+  }
+
+  function persistSectionState() {
+    const next = normalizeSectionState(state.optionsSectionState);
+    state.optionsSectionState = next;
+    renderSections();
+    chrome.runtime.sendMessage({ type: "SAVE_SECTION_STATE", sectionState: next }).catch(() => {});
+  }
 
   function showToast(msg) {
     const t = $("opt-toast");
@@ -43,11 +156,33 @@
     showToast._timer = setTimeout(() => t.classList.remove("is-visible"), 2000);
   }
 
+  function resolveTimezone() {
+    if (!state.timezone || state.timezone === "auto") {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      } catch (_) {
+        return "UTC";
+      }
+    }
+    return state.timezone;
+  }
+
   function formatDate(ts) {
     if (!ts) return "Not synced yet";
     const d = new Date(ts);
     if (isNaN(d.getTime())) return "—";
-    return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: resolveTimezone(),
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short"
+      }).format(d);
+    } catch (_) {
+      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
   }
 
   function formatAgo(ts) {
@@ -69,16 +204,19 @@
 
   function calcLevel(pts) {
     const th = state.levelThresholds || { level_2: 10, level_3: 100, level_4: 1000 };
-    if (pts >= th.level_4) return { level: 4, next: th.level_4, pct: 100 };
-    if (pts >= th.level_3) return { level: 3, next: th.level_4, pct: Math.min(100, Math.round((pts / th.level_4) * 100)) };
-    if (pts >= th.level_2) return { level: 2, next: th.level_3, pct: Math.min(100, Math.round((pts / th.level_3) * 100)) };
-    return { level: 1, next: th.level_2, pct: Math.min(100, Math.round((pts / th.level_2) * 100)) };
+    const l2 = Math.max(1, Number(th.level_2) || 10);
+    const l3 = Math.max(l2, Number(th.level_3) || 100);
+    const l4 = Math.max(l3, Number(th.level_4) || 1000);
+    if (pts >= l4) return { level: 4, pct: 100 };
+    if (pts >= l3) return { level: 3, pct: Math.min(100, Math.round((pts / l4) * 100)) };
+    if (pts >= l2) return { level: 2, pct: Math.min(100, Math.round((pts / l3) * 100)) };
+    return { level: 1, pct: Math.min(100, Math.round((pts / l2) * 100)) };
   }
 
   function renderPillars() {
     const container = $("pillar-bars");
     if (!container) return;
-    const counts = (state.personalStats && state.personalStats.pillarCounts) || {};
+    const counts = state.personalStats?.pillarCounts || {};
     const cats = state.categories || DEFAULT_CATEGORIES;
     container.innerHTML = "";
 
@@ -125,7 +263,7 @@
     }
     list.innerHTML = "";
     items.slice(0, 30).forEach((item) => {
-      const cat = (state.categories && state.categories[item.categoryId]) || DEFAULT_CATEGORIES[item.categoryId];
+      const cat = state.categories?.[item.categoryId] || DEFAULT_CATEGORIES[item.categoryId];
       const row = document.createElement("div");
       row.className = "opt-log-row";
 
@@ -154,7 +292,7 @@
 
     const pauseBtn = $("btn-pause-toggle");
     pauseBtn.classList.toggle("is-paused", !!state.isPaused);
-    $("pause-label").textContent = state.isPaused ? "Tracking Paused" : "Tracking Active";
+    $("pause-label").textContent = state.isPaused ? "Community Tracking Paused" : "Community Tracking Active";
 
     $("uuid-alert-banner").hidden = !!state.isUuidSaved;
     $("uuid-saved-badge").hidden = !state.isUuidSaved;
@@ -163,12 +301,48 @@
     scBtn.textContent = state.isRecordingShortcut ? "Press keys..." : (state.stripToggleShortcut || "Alt+E");
     scBtn.classList.toggle("is-recording", !!state.isRecordingShortcut);
 
+    const hideIdx = delayToStepIdx(state.bannerAutoHideDelay);
+    const hideSlider = $("slider-banner-autohide");
+    const hideVal = $("val-banner-autohide");
+    if (hideSlider) hideSlider.value = String(hideIdx);
+    if (hideVal) hideVal.textContent = BANNER_HIDE_LABELS[hideIdx] || "Never";
+    document.querySelectorAll("#ticks-banner-autohide .opt-range-tick").forEach((el) => {
+      el.classList.toggle("is-active", Number(el.dataset.autohideIdx) === hideIdx);
+    });
+
     $("toggle-btt-dark").checked = !!state.bitcointalkDarkTheme;
+    $("toggle-show-snow").checked = state.showSnow !== false;
+    $("toggle-show-lights").checked = state.showLights !== false;
+    const btcSel = $("select-btc-price");
+    if (btcSel) btcSel.value = state.btcPriceDisplay || "off";
+
+    const tzSel = $("select-timezone");
+    if (tzSel) {
+      const curTz = state.timezone || "auto";
+      if (!Array.from(tzSel.options).some((o) => o.value === curTz)) {
+        const opt = document.createElement("option");
+        opt.value = curTz;
+        opt.textContent = curTz;
+        tzSel.appendChild(opt);
+      }
+      tzSel.value = curTz;
+      const autoOpt = tzSel.querySelector('option[value="auto"]');
+      if (autoOpt) {
+        try {
+          const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          autoOpt.textContent = detected ? `Auto (${detected})` : "Auto (Browser Local)";
+        } catch (_) {}
+      }
+    }
 
     $("val-uuid").textContent = state.uuid || "Generating...";
     $("val-stats-id").textContent = state.statsId || "Generating...";
     $("link-personal-stats").href = state.statsUrl || "https://elon.report/stats/";
-    $("link-register").href = state.registerUrl || "https://elon.report/register";
+    const regLink = $("link-register");
+    if (regLink) {
+      regLink.href = state.registerUrl || "https://elon.report/register";
+      regLink.hidden = !!state.isCommunityLinked;
+    }
 
     $("val-total-domains").textContent = state.totalDomains ? `${state.totalDomains.toLocaleString()} sites` : "—";
     $("val-last-sync").textContent = formatDate(state.lastSyncTime);
@@ -185,26 +359,48 @@
     $("val-total-pages").textContent = (ps.totalPagesTracked || 0).toLocaleString();
     $("val-merit-points").textContent = `${(ps.meritPoints || 0).toLocaleString()} pts`;
 
+    renderSections();
     renderPillars();
     renderPrivacyLog();
   }
 
+  async function refreshLiveStats() {
+    try {
+      const live = await chrome.runtime.sendMessage({ type: "GET_STATS_LIVE" });
+      if (live) {
+        if (live.stats) state.personalStats = live.stats;
+        if (live.isCommunityLinked !== undefined) state.isCommunityLinked = !!live.isCommunityLinked;
+        render();
+      }
+    } catch (_) {}
+  }
+
   async function loadState() {
     try {
-      const res = await chrome.runtime.sendMessage({ type: "GET_INITIAL_STATE", hostname: "", pathname: "" });
-      if (res && !res.error) {
-        state = { ...state, ...res };
-        render();
+      const local = await chrome.storage.local.get(["optionsSectionState", "isCommunityLinked"]);
+      if (local?.optionsSectionState) {
+        state.optionsSectionState = normalizeSectionState(local.optionsSectionState);
+        renderSections();
+      }
+      if (local?.isCommunityLinked !== undefined) {
+        state.isCommunityLinked = !!local.isCommunityLinked;
+        const regLink = $("link-register");
+        if (regLink) regLink.hidden = !!state.isCommunityLinked;
       }
     } catch (_) {}
 
     try {
-      const live = await chrome.runtime.sendMessage({ type: "GET_STATS_LIVE" });
-      if (live && live.stats) {
-        state.personalStats = live.stats;
+      const res = await chrome.runtime.sendMessage({ type: "GET_INITIAL_STATE", hostname: "", pathname: "" });
+      if (res && !res.error) {
+        state = { ...state, ...res };
+        if (res.optionsSectionState) {
+          state.optionsSectionState = normalizeSectionState(res.optionsSectionState);
+        }
         render();
       }
     } catch (_) {}
+
+    await refreshLiveStats();
 
     try {
       const log = await chrome.runtime.sendMessage({ type: "GET_PRIVACY_LOG" });
@@ -215,14 +411,13 @@
     } catch (_) {}
   }
 
-  // Event wiring
   $("btn-pause-toggle").addEventListener("click", async () => {
     try {
       const res = await chrome.runtime.sendMessage({ type: "TOGGLE_PAUSE" });
       if (res) {
         state.isPaused = !!res.isPaused;
         render();
-        showToast(state.isPaused ? "Tracking paused" : "Tracking resumed");
+        showToast(state.isPaused ? "Community tracking paused" : "Community tracking resumed");
       }
     } catch (_) {}
   });
@@ -245,51 +440,187 @@
       state.isRecordingShortcut = false;
       state.stripToggleShortcut = combo;
       window.removeEventListener("keydown", capture, true);
-      chrome.runtime.sendMessage({ type: "SAVE_SHORTCUT", shortcut: combo });
+      chrome.runtime.sendMessage({ type: "SAVE_SHORTCUT", shortcut: combo }).catch(() => {});
       render();
       showToast(`Shortcut saved: ${combo}`);
     };
     window.addEventListener("keydown", capture, true);
   });
 
-  $("btn-reset-shortcut").addEventListener("click", () => {
-    state.isRecordingShortcut = false;
-    state.stripToggleShortcut = "Alt+E";
-    chrome.runtime.sendMessage({ type: "SAVE_SHORTCUT", shortcut: "Alt+E" });
+  async function triggerPageReset() {
+    const confirmed = await openConfirmDialog({
+      title: "Reset Settings Page?",
+      message: "This will restore all hidden or minimized sections and reset your banner shortcut (Alt+E), auto-hide delay (Never), timezone (Auto), and Bitcointalk Dark Theme to defaults. Your Private Backup Key and Pillar Points will not be changed.",
+      confirmLabel: "Reset Page",
+      isGold: false
+    });
+    if (!confirmed) return;
+
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "RESET_ERE" });
+      state.isRecordingShortcut = false;
+      state.stripToggleShortcut = res?.stripToggleShortcut || "Alt+E";
+      state.bannerAutoHideDelay = res?.bannerAutoHideDelay !== undefined ? res.bannerAutoHideDelay : -1;
+      state.timezone = res?.timezone || "auto";
+      state.bitcointalkDarkTheme = !!res?.bitcointalkDarkTheme;
+      state.btcPriceDisplay = res?.btcPriceDisplay || "off";
+      state.showSnow = res?.showSnow !== false;
+      state.showLights = res?.showLights !== false;
+      state.optionsSectionState = normalizeSectionState(res?.optionsSectionState);
+      render();
+      showToast("All page settings reset to defaults");
+    } catch (_) {
+      showToast("Could not reset settings");
+    }
+  }
+
+  $("btn-reset-page").addEventListener("click", triggerPageReset);
+  $("btn-restore-all-empty").addEventListener("click", triggerPageReset);
+
+  document.querySelectorAll(".opt-card[data-section-id]").forEach((card) => {
+    const sectionId = card.dataset.sectionId;
+    const sectionTitle = card.dataset.sectionTitle || "this section";
+
+    const minBtn = card.querySelector(".opt-sec-min");
+    if (minBtn) {
+      minBtn.addEventListener("click", () => {
+        const cur = normalizeSectionState(state.optionsSectionState);
+        const idx = cur.minimized.indexOf(sectionId);
+        if (idx >= 0) {
+          cur.minimized.splice(idx, 1);
+        } else {
+          cur.minimized.push(sectionId);
+        }
+        state.optionsSectionState = cur;
+        persistSectionState();
+      });
+    }
+
+    const closeBtn = card.querySelector(".opt-sec-close");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", async () => {
+        const confirmed = await openConfirmDialog({
+          title: `Hide "${sectionTitle}"?`,
+          message: "This section will stay hidden until you restore it with the Reset Page button in the top bar.",
+          confirmLabel: "Hide Section",
+          isGold: false
+        });
+        if (!confirmed) return;
+        const cur = normalizeSectionState(state.optionsSectionState);
+        if (!cur.hidden.includes(sectionId)) {
+          cur.hidden.push(sectionId);
+        }
+        state.optionsSectionState = cur;
+        persistSectionState();
+        showToast(`Hid "${sectionTitle}" (use Reset Page to restore)`);
+      });
+    }
+
+    const body = card.querySelector(".opt-card-body");
+    if (body) {
+      body.addEventListener("beforematch", () => {
+        const cur = normalizeSectionState(state.optionsSectionState);
+        const idx = cur.minimized.indexOf(sectionId);
+        if (idx >= 0) {
+          cur.minimized.splice(idx, 1);
+          state.optionsSectionState = cur;
+          persistSectionState();
+        }
+      });
+    }
+  });
+
+  function applyBannerAutoHideIdx(idx, commit) {
+    const safeIdx = Math.max(0, Math.min(BANNER_HIDE_STEPS.length - 1, Number(idx)));
+    const delay = BANNER_HIDE_STEPS[safeIdx];
+    state.bannerAutoHideDelay = delay;
     render();
-    showToast("Shortcut reset to Alt+E");
+    if (commit) {
+      chrome.runtime.sendMessage({ type: "SAVE_BANNER_AUTOHIDE", delay }).catch(() => {});
+      const lbl = BANNER_HIDE_LABELS[safeIdx];
+      showToast(delay === 0 ? "Banner stays hidden unless toggled" : (delay === -1 ? "Banner stays pinned (Never auto-hide)" : `Banner auto-hides after ${lbl}`));
+    }
+  }
+
+  $("slider-banner-autohide").addEventListener("input", (e) => {
+    applyBannerAutoHideIdx(e.target.value, false);
+  });
+
+  $("slider-banner-autohide").addEventListener("change", (e) => {
+    applyBannerAutoHideIdx(e.target.value, true);
+  });
+
+  document.querySelectorAll("#ticks-banner-autohide .opt-range-tick").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyBannerAutoHideIdx(btn.dataset.autohideIdx, true);
+    });
   });
 
   $("toggle-btt-dark").addEventListener("change", (e) => {
     const enabled = !!e.target.checked;
     state.bitcointalkDarkTheme = enabled;
-    chrome.runtime.sendMessage({ type: "SAVE_BTT_DARK_THEME", enabled });
+    chrome.runtime.sendMessage({ type: "SAVE_BTT_DARK_THEME", enabled }).catch(() => {});
     showToast(enabled ? "Bitcointalk Dark Theme enabled" : "Bitcointalk Dark Theme disabled");
   });
 
-  $("btn-confirm-uuid").addEventListener("click", async () => {
-    await chrome.runtime.sendMessage({ type: "CONFIRM_UUID_SAVED" });
-    state.isUuidSaved = true;
+  $("toggle-show-snow").addEventListener("change", (e) => {
+    const enabled = !!e.target.checked;
+    state.showSnow = enabled;
+    chrome.runtime.sendMessage({ type: "SAVE_SHOW_SNOW", enabled }).catch(() => {});
+    showToast(enabled ? "Snow enabled (dark mode)" : "Snow hidden");
+  });
+
+  $("toggle-show-lights").addEventListener("change", (e) => {
+    const enabled = !!e.target.checked;
+    state.showLights = enabled;
+    chrome.runtime.sendMessage({ type: "SAVE_SHOW_LIGHTS", enabled }).catch(() => {});
+    showToast(enabled ? "Holiday lights enabled" : "Holiday lights hidden");
+  });
+
+  $("select-btc-price").addEventListener("change", (e) => {
+    const mode = e.target.value || "off";
+    state.btcPriceDisplay = mode;
+    chrome.runtime.sendMessage({ type: "SAVE_BTC_PRICE_DISPLAY", mode }).catch(() => {});
+    const labels = {
+      off: "Bitcoin price hidden",
+      usd: "Bitcoin price: USD",
+      usd_change: "Bitcoin price: USD + 24h %",
+      sats: "Bitcoin price: Sats per $1",
+      eur: "Bitcoin price: EUR"
+    };
+    showToast(labels[mode] || "Bitcoin price updated");
+  });
+
+  $("select-timezone").addEventListener("change", (e) => {
+    const timezone = e.target.value || "auto";
+    state.timezone = timezone;
+    chrome.runtime.sendMessage({ type: "SAVE_TIMEZONE", timezone }).catch(() => {});
     render();
-    showToast("Private Backup Key confirmed");
+    showToast(`Timezone: ${timezone === "auto" ? resolveTimezone() : timezone}`);
+  });
+
+  $("btn-confirm-uuid").addEventListener("click", async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: "CONFIRM_UUID_SAVED" });
+      state.isUuidSaved = true;
+      render();
+      showToast("Private Backup Key confirmed");
+    } catch (_) {
+      showToast("Could not save confirmation");
+    }
   });
 
   $("btn-copy-uuid").addEventListener("click", () => {
-    if (!state.uuid) return;
-    navigator.clipboard.writeText(state.uuid);
-    showToast("Private Backup Key copied");
+    copyText(state.uuid, "Private Backup Key copied");
   });
 
   $("btn-copy-stats-id").addEventListener("click", () => {
-    if (!state.statsId) return;
-    navigator.clipboard.writeText(state.statsId);
-    showToast("Public Stats ID copied");
+    copyText(state.statsId, "Public Stats ID copied");
   });
 
   $("btn-copy-stats-url").addEventListener("click", () => {
     const url = state.statsUrl || `https://elon.report/stats/?id=${encodeURIComponent(state.statsId || "")}`;
-    navigator.clipboard.writeText(url);
-    showToast("Shareable stats link copied");
+    copyText(url, "Shareable stats link copied");
   });
 
   $("btn-toggle-restore").addEventListener("click", () => {
@@ -317,7 +648,7 @@
     fb.textContent = "Restoring Private Backup Key...";
     try {
       const res = await chrome.runtime.sendMessage({ type: "RESTORE_UUID", uuid: val });
-      if (res && res.ok) {
+      if (res?.ok) {
         state.uuid = res.uuid;
         state.isUuidSaved = true;
         if (res.statsId) state.statsId = res.statsId;
@@ -325,11 +656,22 @@
         if (res.registerUrl) state.registerUrl = res.registerUrl;
         if (res.stats) state.personalStats = res.stats;
         if (res.bitcointalkDarkTheme !== undefined) state.bitcointalkDarkTheme = res.bitcointalkDarkTheme;
+        if (res.btcPriceDisplay !== undefined) state.btcPriceDisplay = res.btcPriceDisplay;
+        if (res.showSnow !== undefined) state.showSnow = res.showSnow !== false;
+        if (res.showLights !== undefined) state.showLights = res.showLights !== false;
+        if (res.timezone) state.timezone = res.timezone;
+        if (res.bannerAutoHideDelay !== undefined) state.bannerAutoHideDelay = res.bannerAutoHideDelay;
+        if (res.stripToggleShortcut) state.stripToggleShortcut = res.stripToggleShortcut;
+        if (res.optionsSectionState) state.optionsSectionState = normalizeSectionState(res.optionsSectionState);
+        if (res.isCommunityLinked !== undefined) state.isCommunityLinked = !!res.isCommunityLinked;
         $("form-restore-uuid").hidden = true;
         $("input-restore-uuid").value = "";
         fb.hidden = true;
         render();
         showToast("Private Backup Key restored!");
+      } else {
+        fb.style.color = "#ef4444";
+        fb.textContent = res?.error || "Could not restore Private Backup Key.";
       }
     } catch (_) {
       fb.style.color = "#ef4444";
@@ -343,12 +685,12 @@
     btn.textContent = "Syncing...";
     try {
       const res = await chrome.runtime.sendMessage({ type: "FORCE_SYNC" });
-      if (res && res.totalDomains) state.totalDomains = res.totalDomains;
-      if (res && res.lastSync) state.lastSyncTime = res.lastSync;
+      if (res?.totalDomains) state.totalDomains = res.totalDomains;
+      if (res?.lastSync) state.lastSyncTime = res.lastSync;
       btn.disabled = false;
       btn.textContent = "Sync Now";
       render();
-      showToast(res && res.status !== "fallback" ? "Registry synchronized" : "Sync completed");
+      showToast(res?.status === "failed" ? "Sync failed" : "Registry synchronized");
     } catch (_) {
       btn.disabled = false;
       btn.textContent = "Sync Now";
@@ -357,7 +699,7 @@
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (!msg || !msg.type) return;
+    if (!msg?.type) return;
     if (msg.type === "DOMAINS_SYNC_COMPLETED") {
       const btn = $("btn-force-sync");
       if (btn) {
@@ -366,6 +708,18 @@
       }
       if (msg.totalDomains) state.totalDomains = msg.totalDomains;
       if (msg.lastSync) state.lastSyncTime = msg.lastSync;
+      render();
+    } else if (msg.type === "TIMEZONE_CHANGED") {
+      state.timezone = msg.timezone || "auto";
+      render();
+    } else if (msg.type === "BANNER_AUTOHIDE_CHANGED") {
+      state.bannerAutoHideDelay = msg.delay !== undefined ? msg.delay : -1;
+      render();
+    } else if (msg.type === "SECTION_STATE_CHANGED") {
+      state.optionsSectionState = normalizeSectionState(msg.sectionState);
+      renderSections();
+    } else if (msg.type === "COMMUNITY_LINK_CHANGED") {
+      state.isCommunityLinked = !!msg.isCommunityLinked;
       render();
     } else if (msg.type === "SYNC_FAILED") {
       const btn = $("btn-force-sync");
@@ -387,7 +741,20 @@
     } else if (msg.type === "BTT_DARK_THEME_CHANGED") {
       state.bitcointalkDarkTheme = !!msg.enabled;
       render();
+    } else if (msg.type === "SHOW_SNOW_CHANGED") {
+      state.showSnow = !!msg.enabled;
+      render();
+    } else if (msg.type === "SHOW_LIGHTS_CHANGED") {
+      state.showLights = !!msg.enabled;
+      render();
+    } else if (msg.type === "BTC_PRICE_DISPLAY_CHANGED") {
+      state.btcPriceDisplay = msg.mode || "off";
+      render();
     }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshLiveStats();
   });
 
   loadState();

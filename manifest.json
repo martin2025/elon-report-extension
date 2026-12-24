@@ -1,18 +1,16 @@
 {
   "manifest_version": 3,
   "name": "The Elon Report Extension (ERE)",
-  "version": "1.3.0",
+  "version": "1.5.1",
   "description": "Recognized-domain context tracking and intelligence across the 9 Elon Report Pillars.",
   "permissions": [
     "storage",
-    "unlimitedStorage",
-    "alarms",
     "tabs",
-    "activeTab",
     "contextMenus"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "https://elon.report/*",
+    "https://api.github.com/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -46,9 +44,7 @@
     {
       "resources": [
         "styles.css",
-        "icons/*.png",
-        "data/recognized_domains.json",
-        "data/meta.json"
+        "icons/icon16.png"
       ],
       "matches": [
         "<all_urls>"
@@ -59,16 +55,14 @@
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
-    "128": "icons/icon128.png",
-    "512": "icons/icon512.png"
+    "128": "icons/icon128.png"
   },
   "action": {
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
       "48": "icons/icon48.png",
-      "128": "icons/icon128.png",
-      "512": "icons/icon512.png"
+      "128": "icons/icon128.png"
     },
     "default_title": "The Elon Report Extension (ERE)"
   },

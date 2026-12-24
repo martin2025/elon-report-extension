@@ -15,7 +15,7 @@
         <div>
           <div class="opt-brand-row">
             <h1>THE ELON REPORT</h1>
-            <span class="opt-ver" id="opt-version">v1.3.0</span>
+            <span class="opt-ver" id="opt-version">v1.5.0</span>
           </div>
           <div class="opt-sub">Extension Settings &amp; Identity</div>
         </div>
@@ -24,15 +24,15 @@
       <div class="opt-header-actions">
         <button type="button" class="opt-pause-pill" id="btn-pause-toggle">
           <span class="opt-status-dot" id="pause-dot"></span>
-          <span id="pause-label">Tracking Active</span>
+          <span id="pause-label">Community Tracking Active</span>
         </button>
+        <button type="button" class="opt-btn-ghost" id="btn-reset-page" title="Reset all page settings and restore hidden sections">Reset Page</button>
         <a href="https://elon.report/" target="_blank" rel="noopener noreferrer" class="opt-btn-ghost">elon.report ↗</a>
       </div>
     </div>
   </header>
 
   <main class="opt-container opt-main">
-    <!-- Action Required Backup Key Reminder (shown only until user confirms saved) -->
     <section class="opt-banner" id="uuid-alert-banner" hidden>
       <div class="opt-banner-body">
         <div class="opt-banner-title">
@@ -46,156 +46,334 @@
       <button type="button" class="opt-btn-gold" id="btn-confirm-uuid">✓ I Have Saved My Key</button>
     </section>
 
-    <div class="opt-grid">
-      <!-- LEFT COLUMN: CONTROLS + IDENTITY + REGISTRY -->
-      <div class="opt-col">
-        <!-- 1. EXTENSION CONTROLS (ACTIVE SETTINGS ONLY) -->
-        <section class="opt-card">
+    <div class="opt-empty-page" id="opt-all-hidden-notice" hidden>
+      <p>All settings sections are currently hidden.</p>
+      <button type="button" class="opt-btn-gold" id="btn-restore-all-empty">Reset Page &amp; Restore Sections</button>
+    </div>
+
+    <div class="opt-grid" id="opt-grid">
+      <div class="opt-col" data-col="left">
+        <section class="opt-card" data-section-id="banner-behavior" data-section-title="Banner & Behavior">
           <div class="opt-card-hdr">
-            <h2>Banner &amp; Behavior</h2>
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Banner & Behavior section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Banner & Behavior section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
+              <h2>Banner &amp; Behavior</h2>
+            </div>
             <span class="opt-hint">Applies instantly across all tabs</span>
           </div>
 
-          <div class="opt-setting-row">
-            <div class="opt-setting-info">
-              <div class="opt-setting-title">Toggle Top Banner Shortcut</div>
-              <div class="opt-setting-desc">Slide the top bar open or hidden (0.5s) on both tracked and untracked sites.</div>
+          <div class="opt-card-body">
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Toggle Top Banner Shortcut</div>
+                <div class="opt-setting-desc">Slide the top bar open or hidden (0.5s) on both tracked and untracked sites.</div>
+              </div>
+              <div class="opt-shortcut-group">
+                <button type="button" class="opt-shortcut-btn" id="btn-record-shortcut">Alt+E</button>
+              </div>
             </div>
-            <div class="opt-shortcut-group">
-              <button type="button" class="opt-shortcut-btn" id="btn-record-shortcut">Alt+E</button>
-              <button type="button" class="opt-link-muted" id="btn-reset-shortcut">Reset</button>
-            </div>
-          </div>
 
-          <div class="opt-setting-row">
-            <div class="opt-setting-info">
-              <div class="opt-setting-title">Bitcointalk Dark Theme</div>
-              <div class="opt-setting-desc">Instant dark theme styling on <code>bitcointalk.org</code> (no flash on load).</div>
+            <div class="opt-setting-row opt-setting-col">
+              <div class="opt-slider-hdr">
+                <div class="opt-setting-info">
+                  <div class="opt-setting-title">Auto-Hide Banner Delay</div>
+                  <div class="opt-setting-desc">Seconds before the top banner slides away on tracked sites and manually opened untracked sites. Set to <strong>0</strong> to never auto-show, or <strong>Never</strong> to stay pinned.</div>
+                </div>
+                <span class="opt-slider-val" id="val-banner-autohide">Never</span>
+              </div>
+              <div class="opt-slider-wrap">
+                <input type="range" id="slider-banner-autohide" class="opt-range" min="0" max="7" step="1" value="7" aria-label="Auto-Hide Banner Delay">
+                <div class="opt-range-ticks" id="ticks-banner-autohide">
+                  <button type="button" class="opt-range-tick" data-autohide-idx="0">0</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="1">1s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="2">2s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="3">5s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="4">10s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="5">15s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="6">30s</button>
+                  <button type="button" class="opt-range-tick" data-autohide-idx="7">Never</button>
+                </div>
+              </div>
             </div>
-            <label class="opt-switch" aria-label="Toggle Bitcointalk Dark Theme">
-              <input type="checkbox" id="toggle-btt-dark">
-              <span class="opt-switch-track"></span>
-            </label>
+
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Display Timezone</div>
+                <div class="opt-setting-desc">Used for timestamps in Settings (Pillar Points 24h windows always use UTC).</div>
+              </div>
+              <select id="select-timezone" class="opt-input opt-select" aria-label="Display Timezone">
+                <option value="auto">Auto (Browser Local)</option>
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="America/Chicago">America/Chicago</option>
+                <option value="America/Denver">America/Denver</option>
+                <option value="America/Los_Angeles">America/Los_Angeles</option>
+                <option value="America/Anchorage">America/Anchorage</option>
+                <option value="Pacific/Honolulu">Pacific/Honolulu</option>
+                <option value="America/Toronto">America/Toronto</option>
+                <option value="America/Sao_Paulo">America/Sao_Paulo</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="Europe/Berlin">Europe/Berlin</option>
+                <option value="Europe/Paris">Europe/Paris</option>
+                <option value="Asia/Dubai">Asia/Dubai</option>
+                <option value="Asia/Kolkata">Asia/Kolkata</option>
+                <option value="Asia/Singapore">Asia/Singapore</option>
+                <option value="Asia/Shanghai">Asia/Shanghai</option>
+                <option value="Asia/Tokyo">Asia/Tokyo</option>
+                <option value="Australia/Sydney">Australia/Sydney</option>
+              </select>
+            </div>
+
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Show the snow</div>
+                <div class="opt-setting-desc">Display gentle falling snow inside the ERE top banner when dark mode is on.</div>
+              </div>
+              <label class="opt-switch" aria-label="Show the snow">
+                <input type="checkbox" id="toggle-show-snow" checked>
+                <span class="opt-switch-track"></span>
+              </label>
+            </div>
+
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Show the lights</div>
+                <div class="opt-setting-desc">Display a few subtle holiday lights along the bottom edge of the ERE top banner.</div>
+              </div>
+              <label class="opt-switch" aria-label="Show the lights">
+                <input type="checkbox" id="toggle-show-lights" checked>
+                <span class="opt-switch-track"></span>
+              </label>
+            </div>
           </div>
         </section>
 
-        <!-- 2. IDENTITY & FORUM LINK -->
-        <section class="opt-card">
+        <section class="opt-card" data-section-id="bitcointalk" data-section-title="Bitcointalk">
           <div class="opt-card-hdr">
-            <h2>Identity &amp; Account</h2>
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Bitcointalk section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Bitcointalk section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
+              <h2>Bitcointalk</h2>
+            </div>
+            <span class="opt-hint">bitcointalk.org</span>
+          </div>
+
+          <div class="opt-card-body">
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Bitcointalk Dark Theme</div>
+                <div class="opt-setting-desc">Instant dark theme styling on <code>bitcointalk.org</code> (no flash on load).</div>
+              </div>
+              <label class="opt-switch" aria-label="Toggle Bitcointalk Dark Theme">
+                <input type="checkbox" id="toggle-btt-dark">
+                <span class="opt-switch-track"></span>
+              </label>
+            </div>
+
+            <div class="opt-setting-row">
+              <div class="opt-setting-info">
+                <div class="opt-setting-title">Show Bitcoin Price</div>
+                <div class="opt-setting-desc">Display live BTC price just to the left of Settings in the ERE banner across all sites.</div>
+              </div>
+              <select id="select-btc-price" class="opt-input opt-select" aria-label="Show Bitcoin Price">
+                <option value="off">Off (Do not display)</option>
+                <option value="usd">USD (&#8383; $98,420)</option>
+                <option value="usd_change">USD + 24h % (&#8383; $98,420 +2.4%)</option>
+                <option value="sats">Sats per $1 (1,016 sats/$)</option>
+                <option value="eur">EUR (&#8383; &euro;93,150)</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="opt-card" data-section-id="identity-account" data-section-title="Identity & Account">
+          <div class="opt-card-hdr">
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Identity & Account section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Identity & Account section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
+              <h2>Identity &amp; Account</h2>
+            </div>
             <div class="opt-card-hdr-right">
               <span class="opt-badge opt-badge-green" id="uuid-saved-badge" hidden>Saved</span>
               <button type="button" class="opt-link-muted" id="btn-toggle-restore">Restore Key</button>
             </div>
           </div>
 
-          <!-- Inline Restore Form -->
-          <form class="opt-restore-box" id="form-restore-uuid" hidden>
-            <label for="input-restore-uuid">Paste a previously saved Private Backup Key (<code>ere_...</code>)</label>
-            <div class="opt-restore-row">
-              <input type="text" id="input-restore-uuid" class="opt-input" placeholder="ere_xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx" required>
-              <button type="submit" class="opt-btn-gold">Restore</button>
-              <button type="button" class="opt-btn-ghost" id="btn-cancel-restore">Cancel</button>
-            </div>
-            <div class="opt-feedback" id="restore-feedback" hidden></div>
-          </form>
+          <div class="opt-card-body">
+            <form class="opt-restore-box" id="form-restore-uuid" hidden>
+              <label for="input-restore-uuid">Paste a previously saved Private Backup Key (<code>ere_...</code>)</label>
+              <div class="opt-restore-row">
+                <input type="text" id="input-restore-uuid" class="opt-input" placeholder="ere_xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx" required>
+                <button type="submit" class="opt-btn-gold">Restore</button>
+                <button type="button" class="opt-btn-ghost" id="btn-cancel-restore">Cancel</button>
+              </div>
+              <div class="opt-feedback" id="restore-feedback" hidden></div>
+            </form>
 
-          <div class="opt-key-block">
-            <div class="opt-key-label">
-              <span>Private Backup Key</span>
-              <span class="opt-hint">Never share publicly</span>
+            <div class="opt-key-block">
+              <div class="opt-key-label">
+                <span>Private Backup Key</span>
+                <span class="opt-hint">Never share publicly</span>
+              </div>
+              <div class="opt-key-box">
+                <code id="val-uuid">Loading...</code>
+                <button type="button" class="opt-copy-btn" id="btn-copy-uuid">Copy</button>
+              </div>
             </div>
-            <div class="opt-key-box">
-              <code id="val-uuid">Loading...</code>
-              <button type="button" class="opt-copy-btn" id="btn-copy-uuid">Copy</button>
-            </div>
-          </div>
 
-          <div class="opt-key-block">
-            <div class="opt-key-label">
-              <span style="color:#34d399;">Public Stats ID</span>
-              <span class="opt-hint">Safe to share</span>
+            <div class="opt-key-block">
+              <div class="opt-key-label">
+                <span style="color:#34d399;">Public Stats ID</span>
+                <span class="opt-hint">Safe to share</span>
+              </div>
+              <div class="opt-key-box opt-key-box-green">
+                <code id="val-stats-id">Generating...</code>
+                <button type="button" class="opt-copy-btn" id="btn-copy-stats-id">Copy</button>
+              </div>
             </div>
-            <div class="opt-key-box opt-key-box-green">
-              <code id="val-stats-id">Generating...</code>
-              <button type="button" class="opt-copy-btn" id="btn-copy-stats-id">Copy</button>
-            </div>
-          </div>
 
-          <div class="opt-action-bar">
-            <a href="https://elon.report/stats/" target="_blank" rel="noopener noreferrer" class="opt-btn-gold" id="link-personal-stats">View Personal Stats ↗</a>
-            <button type="button" class="opt-btn-ghost" id="btn-copy-stats-url">Copy Stats Link</button>
-            <a href="https://elon.report/register" target="_blank" rel="noopener noreferrer" class="opt-btn-ghost" id="link-register">Link With Community ↗</a>
+            <div class="opt-action-bar">
+              <a href="https://elon.report/stats/" target="_blank" rel="noopener noreferrer" class="opt-btn-gold" id="link-personal-stats">View Personal Stats ↗</a>
+              <button type="button" class="opt-btn-ghost" id="btn-copy-stats-url">Copy Stats Link</button>
+              <a href="https://elon.report/register" target="_blank" rel="noopener noreferrer" class="opt-btn-ghost" id="link-register">Link With Community ↗</a>
+            </div>
           </div>
         </section>
 
-        <!-- 3. CURATED DOMAIN REGISTRY -->
-        <section class="opt-card">
+        <section class="opt-card" data-section-id="site-registry" data-section-title="Recognized Site Registry">
           <div class="opt-card-hdr">
-            <h2>Recognized Site Registry</h2>
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Recognized Site Registry section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Recognized Site Registry section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
+              <div>
+                <h2>Recognized Site Registry</h2>
+                <div class="opt-hint" id="val-sync-cadence" style="margin-top:2px;">Checks timestamp on page refresh</div>
+              </div>
+            </div>
             <button type="button" class="opt-btn-ghost" id="btn-force-sync">Sync Now</button>
           </div>
 
-          <div class="opt-stat-pair">
-            <div class="opt-mini-stat">
-              <span class="opt-mini-lbl">Active Sites</span>
-              <strong id="val-total-domains">—</strong>
+          <div class="opt-card-body">
+            <div class="opt-stat-pair">
+              <div class="opt-mini-stat">
+                <span class="opt-mini-lbl">Active Sites</span>
+                <strong id="val-total-domains">—</strong>
+              </div>
+              <div class="opt-mini-stat">
+                <span class="opt-mini-lbl">Last Synced</span>
+                <strong id="val-last-sync">—</strong>
+              </div>
             </div>
-            <div class="opt-mini-stat">
-              <span class="opt-mini-lbl">Last Synced</span>
-              <strong id="val-last-sync">—</strong>
-            </div>
-          </div>
 
-          <div class="opt-upgrade-row" id="upgrade-row" hidden>
-            <span>New ERE version available:</span>
-            <a href="https://elon.report/extension" target="_blank" rel="noopener noreferrer" id="upgrade-link">Update ↗</a>
+            <div class="opt-upgrade-row" id="upgrade-row" hidden>
+              <span>New ERE version available:</span>
+              <a href="https://elon.report/extension" target="_blank" rel="noopener noreferrer" id="upgrade-link">Update ↗</a>
+            </div>
           </div>
         </section>
       </div>
 
-      <!-- RIGHT COLUMN: PROGRESS + PRIVACY LOG -->
-      <div class="opt-col">
-        <!-- 4. MERIT & PILLAR PROGRESS -->
-        <section class="opt-card">
+      <div class="opt-col" data-col="right">
+        <section class="opt-card" data-section-id="activity-pillars" data-section-title="Your Activity & Pillars">
           <div class="opt-card-hdr">
-            <h2>Your Activity &amp; Pillars</h2>
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Your Activity & Pillars section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Your Activity & Pillars section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
+              <h2>Your Activity &amp; Pillars</h2>
+            </div>
             <span class="opt-hint">1 point per tracked site / 24h</span>
           </div>
 
-          <div class="opt-stat-pair">
-            <div class="opt-mini-stat">
-              <span class="opt-mini-lbl">Tracked Visits</span>
-              <strong id="val-total-pages">0</strong>
+          <div class="opt-card-body">
+            <div class="opt-stat-pair">
+              <div class="opt-mini-stat">
+                <span class="opt-mini-lbl">Tracked Visits</span>
+                <strong id="val-total-pages">0</strong>
+              </div>
+              <div class="opt-mini-stat">
+                <span class="opt-mini-lbl">Pillar Points</span>
+                <strong id="val-merit-points" style="color:#facc15;">0 pts</strong>
+              </div>
             </div>
-            <div class="opt-mini-stat">
-              <span class="opt-mini-lbl">Merit Points</span>
-              <strong id="val-merit-points" style="color:#facc15;">0 pts</strong>
-            </div>
-          </div>
 
-          <div class="opt-pillars" id="pillar-bars"></div>
+            <div class="opt-pillars" id="pillar-bars"></div>
+          </div>
         </section>
 
-        <!-- 5. PRIVACY & 60-MIN TELEMETRY LOG -->
-        <section class="opt-card">
+        <section class="opt-card" data-section-id="privacy-telemetry" data-section-title="Zero-Surveillance Telemetry (60 Min)">
           <div class="opt-card-hdr">
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div class="opt-card-title-group">
+              <div class="opt-sec-controls">
+                <button type="button" class="opt-sec-btn opt-sec-min" data-action="minimize" aria-expanded="true" aria-label="Minimize Zero-Surveillance Telemetry section" title="Minimize section">
+                  <svg class="opt-ico-min" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>
+                  <svg class="opt-ico-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="opt-sec-btn opt-sec-close" data-action="hide" aria-label="Hide Zero-Surveillance Telemetry section" title="Hide section">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                </button>
+              </div>
               <span class="opt-status-dot is-on"></span>
               <h2>Zero-Surveillance Telemetry (60 Min)</h2>
             </div>
             <a href="https://elon.report/extension-privacy" target="_blank" rel="noopener noreferrer" class="opt-link-gold">Privacy Policy ↗</a>
           </div>
-          <p class="opt-privacy-note">
-            Only root domains matching the curated registry are reported for rankings and merit. Unrecognized websites remain completely transparent with zero logging or network calls.
-          </p>
-          <div class="opt-log-list" id="privacy-log-list">
-            <div class="opt-empty">No recognized sites visited in the last 60 minutes.</div>
+          <div class="opt-card-body">
+            <p class="opt-privacy-note">
+              Only root domains matching the curated registry are reported for rankings and Pillar Points. Unrecognized websites remain completely transparent with zero logging or network calls.
+            </p>
+            <div class="opt-log-list" id="privacy-log-list">
+              <div class="opt-empty">No recognized sites visited in the last 60 minutes.</div>
+            </div>
           </div>
         </section>
       </div>
     </div>
   </main>
+
+  <dialog id="confirm-dialog" class="opt-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-desc">
+    <h2 id="confirm-dialog-title" class="opt-dialog-title">Confirm Action</h2>
+    <p id="confirm-dialog-desc" class="opt-dialog-desc"></p>
+    <form method="dialog" class="opt-dialog-actions">
+      <button type="submit" value="cancel" class="opt-btn-ghost" id="confirm-dialog-cancel" autofocus>Cancel</button>
+      <button type="submit" value="confirm" class="opt-btn-danger" id="confirm-dialog-ok">Confirm</button>
+    </form>
+  </dialog>
 
   <div class="opt-toast" id="opt-toast" role="status" aria-live="polite"></div>
   <script src="options.js"></script>

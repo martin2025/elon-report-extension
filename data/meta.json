@@ -1,1 +1,11 @@
-{"count":422,"updated_at":1797123847,"version":"2026.12.12","mode":"recognized_only","level_thresholds":{"level_2":10,"level_3":100,"level_4":1000}}
+{
+  "count": 432,
+  "updated_at": 1797653354,
+  "version": "2026.12.18",
+  "mode": "recognized_only",
+  "level_thresholds": {
+    "level_2": 10,
+    "level_3": 100,
+    "level_4": 1000
+  }
+}
